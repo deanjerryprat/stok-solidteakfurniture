@@ -10,6 +10,11 @@ window.DB = (function () {
   const PAYROLL_EMP_KEY = 'furniture_payroll_employees';
   const PAYROLL_ADJ_KEY = 'furniture_payroll_adjustments';
   const TABLES = ['products', 'artisans', 'inbound', 'outbound', 'distributions', 'returns', 'qc', 'spk', 'wages', 'borong', 'boxes', 'users'];
+  // Kolom inbound di Supabase tidak memiliki artisanId. Data lokal boleh
+  // menyimpan penanda pengrajin, tetapi payload REST hanya boleh kolom ini.
+  const SB_COLUMNS = {
+    inbound: ['id', 'date', 'supplier', 'productId', 'sku', 'productName', 'qty', 'condition', 'notes', 'receiver', 'createdAt']
+  };
   const JOB_TITLES = ['Manager', 'Mandor', 'Angkat Junjung', 'Pemborong Amplas', 'Pemborong Packing'];
   const WAGE_POSITIONS = {
     'Rizky Prasetyo': 'Mandor', 'Sinta Wulandari': 'Pemborong Amplas', 'Agus Saliman': 'Pemborong Packing'
@@ -583,7 +588,7 @@ window.DB = (function () {
     if (!cache.products.length) {
       for (const name of TABLES.filter(n => n !== 'users')) {
         if (snapshot[name] && snapshot[name].length) {
-          const { error } = await sb.from(name).insert(snapshot[name]);
+          const { error } = await sb.from(name).insert(sbPayload(name, snapshot[name]));
           if (error) throw new Error('Gagal mengunggah data contoh (' + name + '): ' + error.message);
         }
       }
@@ -650,7 +655,7 @@ window.DB = (function () {
       }
       cache = fresh;
       for (const name of TABLES.filter(n => n !== 'users')) {
-        const { error } = await sb.from(name).insert(cache[name]);
+        const { error } = await sb.from(name).insert(sbPayload(name, cache[name]));
         if (error) throw new Error('Gagal mengisi ' + name + ': ' + error.message);
       }
       migratePasswords(); save(); return cache;
@@ -670,7 +675,7 @@ window.DB = (function () {
       obj.users = keepUsers; // akun & hash password tetap dari Supabase
       for (const name of TABLES.filter(n => n !== 'users')) {
         if (!obj[name].length) continue;
-        const { error } = await sb.from(name).insert(obj[name]);
+        const { error } = await sb.from(name).insert(sbPayload(name, obj[name]));
         if (error) throw new Error('Gagal memulihkan ' + name + ': ' + error.message);
       }
     }
@@ -680,6 +685,15 @@ window.DB = (function () {
   /* ---------- CRUD (sinkron untuk UI, async ke Supabase) ---------- */
   const all = name => (load()[name] || []).slice();
   const get = (name, id) => load()[name].find(x => x.id === id) || null;
+  // Buang field lokal yang tidak ada di tabel Supabase (mis. artisanId pada inbound).
+  function sbPayload(name, value) {
+    const cols = SB_COLUMNS[name];
+    if (!cols || value == null) return value;
+    if (Array.isArray(value)) return value.map(row => sbPayload(name, row));
+    const out = {};
+    cols.forEach(k => { if (Object.prototype.hasOwnProperty.call(value, k)) out[k] = value[k]; });
+    return out;
+  }
   function applyInsert(name, obj) {
     const db = load();
     const row = Object.assign({ id: obj.id || U.uid(name.slice(0, 3)), createdAt: new Date().toISOString() }, obj);
@@ -694,24 +708,24 @@ window.DB = (function () {
   }
   function insert(name, obj) {
     const row = applyInsert(name, obj);
-    if (isSupabase()) queue(() => sb.from(name).insert(row), 'tambah ' + name);
+    if (isSupabase()) queue(() => sb.from(name).insert(sbPayload(name, row)), 'tambah ' + name);
     return row;
   }
   function update(name, id, patch) {
     const row = applyUpdate(name, id, patch);
-    if (row && isSupabase()) queue(() => sb.from(name).update(patch).eq('id', id), 'update ' + name);
+    if (row && isSupabase()) queue(() => sb.from(name).update(sbPayload(name, patch)).eq('id', id), 'update ' + name);
     return row;
   }
   // Versi await: dipakai form yang harus memastikan data tersimpan sebelum tutorial sukses.
   async function insertAsync(name, obj) {
     const row = applyInsert(name, obj);
-    const res = isSupabase() ? await queue(() => sb.from(name).insert(row), 'tambah ' + name) : { ok: true };
+    const res = isSupabase() ? await queue(() => sb.from(name).insert(sbPayload(name, row)), 'tambah ' + name) : { ok: true };
     return Object.assign({ row }, res);
   }
   async function updateAsync(name, id, patch) {
     const row = applyUpdate(name, id, patch);
     if (!row) return { ok: false, row: null, error: new Error('Data tidak ditemukan') };
-    const res = isSupabase() ? await queue(() => sb.from(name).update(patch).eq('id', id), 'update ' + name) : { ok: true };
+    const res = isSupabase() ? await queue(() => sb.from(name).update(sbPayload(name, patch)).eq('id', id), 'update ' + name) : { ok: true };
     return Object.assign({ row }, res);
   }
   function remove(name, id) {
@@ -730,7 +744,7 @@ window.DB = (function () {
     const set = new Set(ids);
     db[name].forEach(row => { if (set.has(row.id)) Object.assign(row, patch); });
     save();
-    if (isSupabase() && ids.length) queue(() => sb.from(name).update(patch).in('id', ids), 'update ' + ids.length + ' ' + name);
+    if (isSupabase() && ids.length) queue(() => sb.from(name).update(sbPayload(name, patch)).in('id', ids), 'update ' + ids.length + ' ' + name);
   }
   // Ubah ID/nama pengrajin dan semua riwayat yang mereferensikannya.
   function renameArtisan(oldId, newId, newName) {
@@ -750,7 +764,8 @@ window.DB = (function () {
     save();
     if (isSupabase()) queue(() => sb.from('artisans').update(patch).eq('id', from), 'update artisans');
     if (to !== from) {
-      ['distributions', 'returns', 'spk', 'inbound'].forEach(name => {
+      // inbound tidak punya kolom artisanId di Supabase; hubungannya lewat supplier.
+      ['distributions', 'returns', 'spk'].forEach(name => {
         const ids = all(name).filter(x => x.artisanId === from).map(x => x.id);
         if (ids.length) updateMany(name, ids, { artisanId: to });
       });
@@ -762,9 +777,10 @@ window.DB = (function () {
         if (ids.length) updateMany(name, ids, { artisanName: nm });
       });
       const inboundIds = all('inbound').filter(x =>
-        x.artisanId === to || (!x.artisanId && String(x.supplier || '').trim().toLowerCase() === lowerOld)
+        x.artisanId === from || x.artisanId === to ||
+        String(x.supplier || '').trim().toLowerCase() === lowerOld
       ).map(x => x.id);
-      if (inboundIds.length) updateMany('inbound', inboundIds, { artisanId: to, supplier: nm });
+      if (inboundIds.length) updateMany('inbound', inboundIds, { supplier: nm });
     }
     return true;
   }

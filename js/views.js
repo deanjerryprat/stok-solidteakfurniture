@@ -9,16 +9,20 @@ window.Views = (function () {
     const n = String(name || '').trim().toLowerCase();
     return n ? DB.all('artisans').find(a => sameName(a.name, n)) || null : null;
   }
-  // Barang masuk lama belum punya artisanId; kenali dari nama supplier bila cocok.
+  // Barang masuk lama belum punya artisanId, atau artisanId-nya sudah usang
+  // setelah pengrajin diganti ID. Nama supplier tetap jadi sumber kebenaran.
   function inboundArtisan(x) {
     if (!x) return null;
-    return x.artisanId ? (DB.get('artisans', x.artisanId) || null) : artisanByName(x.supplier);
+    const linked = x.artisanId ? DB.get('artisans', x.artisanId) : null;
+    return linked || artisanByName(x.supplier);
   }
   function inboundForArtisan(id) {
     const a = DB.get('artisans', id);
     if (!a) return [];
-    return DB.all('inbound').filter(x => x.artisanId === id || (!x.artisanId && sameName(x.supplier, a.name)))
-      .sort((x, y) => String(y.date || '').localeCompare(String(x.date || '')));
+    return DB.all('inbound').filter(x => {
+      const linked = inboundArtisan(x);
+      return linked && linked.id === id;
+    }).sort((x, y) => String(y.date || '').localeCompare(String(x.date || '')));
   }
   const pOf = id => DB.get('products', id) || {};
   const can = p => DB.can(p);
@@ -500,8 +504,11 @@ window.Views = (function () {
         refresh();
       },
       onSubmit(data, close) {
-        const a = data.artisanId ? DB.get('artisans', data.artisanId) : null;
-        data.artisanId = a ? a.id : '';
+        // Pilihan pengrajin hanya dipakai untuk mengisi supplier. Kolom
+        // artisanId sengaja tidak disimpan karena tidak ada di tabel inbound.
+        const artisanId = data.artisanId;
+        delete data.artisanId;
+        const a = artisanId ? DB.get('artisans', artisanId) : null;
         if (a) data.supplier = a.name;
         if (!String(data.supplier || '').trim()) { UI.toast('Supplier / sumber barang wajib diisi', 'warning'); return; }
         if (!multi) {
