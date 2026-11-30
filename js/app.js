@@ -58,6 +58,7 @@ window.App = (function () {
   function updateBadge() {
     const el = U.$('#notifBadge');
     if (!el) return;
+    if (!DB.can('notifications')) { el.hidden = true; return; }
     let count = 0;
     try {
       const read = JSON.parse(localStorage.getItem('furniture_notif_read') || '[]');
@@ -79,7 +80,10 @@ window.App = (function () {
     updateBadge();
     const view = U.$('#view');
     if (!nav || !DB.can(nav.perm)) {
-      view.innerHTML = UI.pageHead('Akses ditolak', 'Anda tidak memiliki hak untuk membuka halaman ini', '<a class="btn" href="#/dashboard">Kembali ke Dashboard</a>') +
+      // Pengguna tanpa akses dashboard otomatis diarahkan ke menu pertama yang boleh dibuka.
+      const first = NAV.flatMap(g => g.items).find(i => DB.can(i.perm));
+      if (first && first.key !== r.name) { location.replace('#/' + first.key); return; }
+      view.innerHTML = UI.pageHead('Akses ditolak', 'Anda tidak memiliki hak untuk membuka halaman ini', '<a class="btn" href="#/' + (first ? first.key : 'dashboard') + '">Kembali</a>') +
         '<div class="card card-body">Hubungi administrator untuk mendapatkan akses.</div>';
       return;
     }

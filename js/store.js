@@ -1076,9 +1076,12 @@ window.DB = (function () {
 
   const PERMS = {
     ADMIN: ['*'],
-    GUDANG: ['dashboard', 'products.view', 'inbound.*', 'outbound.*', 'boxes.*', 'artisans.*', 'distributions.view', 'returns.*', 'qc.*', 'spk.view', 'borong.*', 'reports.*', 'search', 'notifications', 'payroll.view', 'import.*'],
-    PURCHASING: ['dashboard', 'products.view', 'inbound.*', 'boxes.view', 'reports.*', 'search', 'notifications', 'payroll.view', 'import.*'],
-    PRODUKSI: ['dashboard', 'products.view', 'boxes.view', 'artisans.*', 'distributions.*', 'returns.view', 'qc.view', 'spk.*', 'borong.*', 'reports.view', 'search', 'notifications', 'payroll.view'],
+    // Purchasing hanya melihat grup Keuangan (gaji, borong, riwayat gaji).
+    PURCHASING: ['payroll.view', 'borong.view'],
+    // Produksi hanya barang keluar, stok box, distribusi/tugas borong, dan barang kembali/QC.
+    PRODUKSI: ['outbound.*', 'boxes.view', 'distributions.*', 'borong.assign', 'returns.*', 'qc.*'],
+    // Gudang hanya transaksi gudang, pengrajin, produksi, dan barang kembali/QC.
+    GUDANG: ['inbound.*', 'outbound.*', 'boxes.*', 'artisans.*', 'distributions.*', 'borong.assign', 'returns.*', 'qc.*', 'spk.*'],
     MANAGER: ['dashboard', 'products.view', 'inbound.view', 'outbound.view', 'boxes.view', 'artisans.*', 'distributions.view', 'returns.view', 'qc.view', 'spk.view', 'borong.view', 'borong.assign', 'reports.*', 'search', 'notifications', 'payroll.*', 'import.view']
   };
   function can(perm) {

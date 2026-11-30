@@ -8,6 +8,9 @@ Object.assign(window.Views, (function () {
     .sort((a, b) => U.natCompare(a.label, b.label));
   const adminName = id => { const u = DB.get('users', id) || {}; return u.name || u.username || '-'; };
   const can = p => DB.can(p);
+  const artisanLink = (id, name) => can('artisans.view')
+    ? '<a href="#/artisans/' + U.esc(id) + '">' + U.esc(name || '-') + '</a>'
+    : U.esc(name || '-');
   const t = () => U.today();
   function filterRows(rows, q, fields) {
     if (!q) return rows;
@@ -111,7 +114,7 @@ Object.assign(window.Views, (function () {
           columns: [
             { label: 'Tanggal', render: r => U.dateID(r.date) },
             { label: 'Admin yang Menangani', render: r => U.esc(r.handledByName || adminName(r.handledById)) },
-            { label: 'Pengrajin', render: r => '<a href="#/artisans/' + r.artisanId + '">' + U.esc(r.artisanName) + '</a>' },
+            { label: 'Pengrajin', render: r => artisanLink(r.artisanId, r.artisanName) },
             { label: 'Produk', render: r => U.esc(r.productName) + '<br><small>' + U.esc(r.sku) + '</small>' },
             { label: 'Diberikan', align: 'right', render: r => U.fmt(r.qty) },
             { label: 'Sudah Kembali', align: 'right', render: r => U.fmt(r.qty - DB.distRemaining(r.id)) },
@@ -396,7 +399,7 @@ Object.assign(window.Views, (function () {
           '<div class="card"><div class="card-body">' + UI.table({
             columns: [
               { label: 'Tanggal', render: r => U.dateID(r.date) },
-              { label: 'Pengrajin', render: r => '<a href="#/artisans/' + r.artisanId + '">' + U.esc(r.artisanName) + '</a>' },
+              { label: 'Pengrajin', render: r => artisanLink(r.artisanId, r.artisanName) },
               { label: 'Produk', render: r => U.esc(r.productName) + '<br><small>' + U.esc(r.sku) + '</small>' },
               { label: 'Qty Kembali', align: 'right', render: r => U.fmt(r.qty) },
               { label: 'Afkir', align: 'right', render: r => U.fmt(r.afkirQty) },
@@ -777,7 +780,7 @@ Object.assign(window.Views, (function () {
         '<div class="card card-body" style="margin-top:14px"><strong>Hak akses:</strong><br>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' +
         ['ADMIN', 'GUDANG', 'PURCHASING', 'PRODUKSI', 'MANAGER'].map(r => '<span class="badge badge-blue">' + r + '</span>').join('') +
-        '</div><small style="color:var(--muted);display:block;margin-top:8px">ADMIN: penuh  |  GUDANG: masuk/keluar/stok  |  PURCHASING: supplier & masuk  |  PRODUKSI: distribusi & pengrajin  |  MANAGER: lihat dashboard & laporan.</small></div>';
+        '</div><small style="color:var(--muted);display:block;margin-top:8px">ADMIN: penuh, melihat semua menu  |  PURCHASING: hanya Keuangan, melihat semua  |  PRODUKSI: barang keluar, stok box, distribusi & tugas borong, barang kembali & QC  |  GUDANG: barang masuk/keluar, stok box & kubikasi, pengrajin, distribusi & tugas borong, barang kembali & QC, SPK  |  MANAGER: dashboard & laporan.</small></div>';
     },
     bind(root) {
       const roles = ['ADMIN', 'GUDANG', 'PURCHASING', 'PRODUKSI', 'MANAGER'];
