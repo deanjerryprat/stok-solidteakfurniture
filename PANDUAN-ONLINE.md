@@ -2,7 +2,7 @@
 
 Panduan ini untuk menyambungkan **semua pembaruan terbaru** ke mode online:
 
-- Form **Distribusi & Tugas Borong**: ada **Admin yang Menangani** setelah tanggal.
+- Menu **Tugas Borong**: form **Tugaskan Borong Harian** berisi admin, karyawan yang dipegang (mis. Ulin), nama pemborong, dan riwayat tugas yang langsung tampil setelah disimpan.
 - Form **Tugas Borong Harian**: ada admin, karyawan yang dipegang (mis. Ulin), dan nama pemborong.
 - **Gaji Karyawan**: ada **Jabatan** (`Manager`, `Mandor`, `Angkat Junjung`, `Pemborong Amplas`, `Pemborong Packing`) dan daftar nama karyawan di atas catatan gaji harian.
 - Barang kembali dari **Borong Obat / Servis / Pinjaman Sampel** -> QC -> **Buat Masuk**.
@@ -208,7 +208,7 @@ git push -u origin main
 3. Menu **Pengaturan** harus berstatus **MODE SUPABASE**. Kalau masih lokal, masukkan Project URL + publishable key -> **Aktifkan Supabase**, lalu **Tarik data terbaru**.
 4. Tekan **Ctrl + F5**, lalu cek:
    - Dashboard menampilkan panel **Informasi Produksi & Gudang**.
-   - Menu **Distribusi & Tugas Borong** -> form ada **Admin yang Menangani**.
+   - Menu **Tugas Borong** -> riwayat tugas borong tampil dan form memiliki **Admin yang Menangani**.
    - Tombol **Tugas Borong Harian** -> form ada admin, karyawan, pemborong, Target/Selesai.
    - Menu **Gaji Karyawan** -> tabel ada kolom **Jabatan**.
    - Menu **Barang Kembali & QC** -> tab **Borong / Sampel** dan aksi **Buat Masuk** tersedia.

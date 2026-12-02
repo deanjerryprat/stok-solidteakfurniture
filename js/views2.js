@@ -34,11 +34,11 @@ Object.assign(window.Views, (function () {
   }
 
   const state = {
-    distSearch: '', distArtisan: '', distAdmin: '', distStatus: '', returnsTab: 'kembali', spkSearch: '',
+    returnsTab: 'kembali', spkSearch: '',
     reportTab: 'masuk', from: U.shiftDays(-30), to: U.today(), reportProduct: '', reportCategory: '', reportArtisan: '', reportStatus: '',
     payrollQ: '', payrollFrom: U.shiftDays(-30), payrollTo: U.today(), payrollEmployee: '', payrollPosition: '',
     slipEmployee: '', slipWeek: '', slipSelected: null,
-    borongQ: '', borongFrom: U.shiftDays(-30), borongTo: U.today(), borongEmployee: '', borongAdmin: '', borongType: '', monitorDate: U.today(),
+    borongQ: '', borongFrom: '', borongTo: '', borongEmployee: '', borongAdmin: '', borongType: '', monitorDate: U.today(),
     slipBorongEmployee: '', slipBorongWeek: '', slipBorongExtra: 0,
     boxQ: ''
   };
@@ -93,58 +93,79 @@ Object.assign(window.Views, (function () {
     });
   };
 
+  // Menu ini khusus menampilkan tugas borong. Riwayat distribusi pengrajin
+  // tetap tersimpan dan dapat dilihat dari halaman detail Pengrajin.
   const distributions = {
     render() {
-      let rows = DB.all('distributions');
-      rows = filterRows(rows, state.distSearch, ['sku', 'productName', 'artisanName', 'handledByName', 'proof', 'date']);
-      if (state.distArtisan) rows = rows.filter(d => d.artisanId === state.distArtisan);
-      if (state.distAdmin) rows = rows.filter(d => d.handledById === state.distAdmin);
-      if (state.distStatus === 'proses') rows = rows.filter(d => DB.distRemaining(d.id) > 0);
-      if (state.distStatus === 'selesai') rows = rows.filter(d => DB.distRemaining(d.id) <= 0);
-      if (state.distStatus === 'terlambat') rows = rows.filter(d => d.targetDate < t() && DB.distRemaining(d.id) > 0);
-      rows.sort((a, b) => b.date.localeCompare(a.date));
-      return UI.pageHead('Distribusi & Tugas Borong', 'Pembagian pekerjaan pengrajin dan pemborong; stok gudang otomatis berkurang',
-        (can('distributions.create') ? '<button class="btn btn-primary" data-act="add">+ Distribusi Barang</button>' : '') +
-        (can('borong.assign') || can('borong.create') ? '<button class="btn" data-act="assignBorong">Tugas Borong Harian</button>' : '')) +
-        '<div class="toolbar"><input id="dSearch" placeholder="Cari produk / admin / pengrajin..." value="' + U.esc(state.distSearch) + '">' +
-        '<select id="dAdmin"><option value="">Semua admin</option>' + adminOpts().map(a => '<option value="' + a.value + '"' + (state.distAdmin === a.value ? ' selected' : '') + '>' + U.esc(a.label) + '</option>').join('') + '</select>' +
-        '<select id="dArtisan"><option value="">Semua pengrajin</option>' + aOpts().map(a => '<option value="' + a.value + '"' + (state.distArtisan === a.value ? ' selected' : '') + '>' + U.esc(a.label) + '</option>').join('') + '</select>' +
-        '<select id="dStatus"><option value="">Semua status</option>' + [['proses', 'Proses'], ['selesai', 'Selesai'], ['terlambat', 'Terlambat']].map(x => '<option value="' + x[0] + '"' + (state.distStatus === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></div>' +
-        '<div class="card"><div class="card-body">' + UI.table({
+      const names = borongNames();
+      let rows = DB.all('borong').filter(b =>
+        (!state.borongFrom || b.date >= state.borongFrom) && (!state.borongTo || b.date <= state.borongTo));
+      rows = filterRows(rows, state.borongQ, ['employee', 'handledByName', 'workerName', 'date', 'type', 'notes']);
+      if (state.borongEmployee) rows = rows.filter(b => b.employee === state.borongEmployee);
+      if (state.borongAdmin) rows = rows.filter(b => b.handledById === state.borongAdmin);
+      if (state.borongType) rows = rows.filter(b => b.type === state.borongType);
+      rows.sort((a, b) => (b.date || '').localeCompare(a.date || '') ||
+        String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+      const today = DB.borongSummary(U.today());
+      const canAssign = can('borong.assign');
+      const canCreate = can('borong.create') || can('payroll.edit');
+      const canEdit = can('borong.update') || can('payroll.edit') || canAssign;
+      const filterNames = names.map(n => '<option value="' + U.esc(n) + '"' + (n === state.borongEmployee ? ' selected' : '') + '>' + U.esc(n) + '</option>').join('');
+      const filterAdmins = adminOpts().map(a => '<option value="' + a.value + '"' + (state.borongAdmin === a.value ? ' selected' : '') + '>' + U.esc(a.label) + '</option>').join('');
+
+      return UI.pageHead('Tugas Borong Harian', 'Penugasan borong amplas / packing; setiap tugas yang disimpan langsung tampil di riwayat',
+        (canAssign ? '<button class="btn btn-primary" data-act="assignBorong">+ Tugaskan Borong Harian</button>' : '') +
+        (canCreate ? '<button class="btn" data-act="addBorong">+ Catat Gaji</button>' : '')) +
+        '<div class="grid grid-stats">' +
+        UI.statCard({ label: 'Selesai / Target', value: U.fmt(today.done) + ' / ' + U.fmt(today.target), sub: 'pcs hari ini', icon: 'Selesai' }) +
+        UI.statCard({ label: 'Total Upah Borong', value: U.rp(today.total), sub: U.dateID(U.today()), icon: 'Gaji' }) +
+        UI.statCard({ label: 'Amplas', value: U.rp(today.amplas), sub: 'hari ini', icon: 'Kayu' }) +
+        UI.statCard({ label: 'Packing', value: U.rp(today.packing), sub: 'hari ini', icon: 'Produk' }) +
+        '</div><br>' +
+        '<div class="notice">Tugas borong yang sudah disimpan selalu muncul di riwayat di bawah ini. Gunakan filter tanggal atau nama untuk mencari catatan lama.</div><br>' +
+        '<div class="card"><div class="card-head"><h3>Riwayat Tugas Borong</h3><span class="badge badge-blue">' + U.fmt(rows.length) + ' catatan</span></div><div class="card-body">' +
+        '<div class="toolbar"><input id="borongQ" placeholder="Cari admin / karyawan / pemborong..." value="' + U.esc(state.borongQ) + '">' +
+        '<input type="date" id="borongFrom" value="' + U.esc(state.borongFrom) + '">' +
+        '<input type="date" id="borongTo" value="' + U.esc(state.borongTo) + '">' +
+        '<select id="borongAdmin"><option value="">Semua admin</option>' + filterAdmins + '</select>' +
+        '<select id="borongEmployee"><option value="">Semua pemborong</option>' + filterNames + '</select>' +
+        '<select id="borongType"><option value="">Semua jenis</option>' + ['Amplas', 'Packing'].map(x => '<option' + (state.borongType === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select>' +
+        '<div class="spacer"></div><strong>Total: ' + U.rp(U.sum(rows, DB.borongTotal)) + '</strong></div>' +
+        UI.table({
           columns: [
             { label: 'Tanggal', render: r => U.dateID(r.date) },
             { label: 'Admin yang Menangani', render: r => U.esc(r.handledByName || adminName(r.handledById)) },
-            { label: 'Pengrajin', render: r => artisanLink(r.artisanId, r.artisanName) },
-            { label: 'Produk', render: r => U.esc(r.productName) + '<br><small>' + U.esc(r.sku) + '</small>' },
-            { label: 'Diberikan', align: 'right', render: r => U.fmt(r.qty) },
-            { label: 'Sudah Kembali', align: 'right', render: r => U.fmt(r.qty - DB.distRemaining(r.id)) },
-            { label: 'Sisa', align: 'right', render: r => '<strong>' + U.fmt(DB.distRemaining(r.id)) + '</strong>' },
-            { label: 'Target', render: r => U.dateID(r.targetDate) },
-            { label: 'Bukti', key: 'proof' },
-            { label: 'Status', render: r => U.badge(DB.distRemaining(r.id) <= 0 ? 'Selesai' : (r.targetDate < t() ? 'Terlambat' : 'Proses')) }
+            { label: 'Karyawan yang Dipegang', render: r => U.esc(r.workerName || '-') },
+            { label: 'Nama Pemborong', key: 'employee' },
+            { label: 'Jenis', render: r => U.badge(r.type) },
+            { label: 'Barang (selesai / target)', render: r => (r.items || []).map(it => U.esc(it.name) + ' x ' + U.fmt(it.qty) + ' / ' + U.fmt(DB.borongItemTarget(it))).join('<br>') || '-' },
+            { label: 'Upah Borong', align: 'right', render: r => U.rp(U.sum(r.items || [], it => U.num(it.qty) * U.num(it.rate))) },
+            { label: 'Lembur', align: 'right', render: r => U.rp(U.sum(r.items || [], it => U.num(it.overtime)) + U.num(r.overtimeExtra)) },
+            { label: 'Total', align: 'right', render: r => '<strong>' + U.rp(DB.borongTotal(r)) + '</strong>' },
+            { label: 'Catatan', key: 'notes' }
           ], rows,
-          actions: [
-            ...(can('returns.create') ? [{ label: 'Terima', act: 'return' }] : []),
-            ...(can('distributions.update') ? [{ label: 'Edit', act: 'edit' }] : []),
-            ...(can('distributions.delete') ? [{ label: 'Hapus', act: 'delete', cls: 'danger' }] : [])
-          ],
-          empty: 'Belum ada distribusi ke pengrajin.'
+          actions: canEdit ? [{ label: 'Edit', act: 'editBorong' }, { label: 'Hapus', act: 'delBorong', cls: 'danger' }] : [],
+          empty: 'Belum ada tugas borong. Klik "+ Tugaskan Borong Harian" untuk mencatat tugas pertama.'
         }) + '</div></div>';
     },
     bind(root) {
-      U.$('#dSearch', root).addEventListener('input', e => { state.distSearch = e.target.value; App.refresh(); U.$('#dSearch').focus(); });
-      U.$('#dAdmin', root).addEventListener('change', e => { state.distAdmin = e.target.value; App.refresh(); });
-      U.$('#dArtisan', root).addEventListener('change', e => { state.distArtisan = e.target.value; App.refresh(); });
-      U.$('#dStatus', root).addEventListener('change', e => { state.distStatus = e.target.value; App.refresh(); });
+      const refresh = () => { App.refresh(); const el = U.$('#borongQ'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } };
+      const q = U.$('#borongQ', root); if (q) q.addEventListener('input', e => { state.borongQ = e.target.value; refresh(); });
+      ['#borongFrom:borongFrom', '#borongTo:borongTo', '#borongAdmin:borongAdmin', '#borongEmployee:borongEmployee', '#borongType:borongType'].forEach(pair => {
+        const [sel, key] = pair.split(':');
+        const el = U.$(sel, root); if (el) el.addEventListener('change', e => { state[key] = e.target.value; App.refresh(); });
+      });
       U.$$('[data-act]', root).forEach(b => b.addEventListener('click', () => {
-        const x = DB.get('distributions', b.dataset.id);
-        if (b.dataset.act === 'add') window.openDistributionForm();
-        if (b.dataset.act === 'assignBorong') borongForm(null, 'assign');
+        const act = b.dataset.act;
+        const canEdit = can('borong.update') || can('payroll.edit') || can('borong.assign');
+        if (act === 'assignBorong') { if (can('borong.assign')) borongForm(null, 'assign'); return; }
+        if (act === 'addBorong') { if (can('borong.create') || can('payroll.edit')) borongForm(null); return; }
+        const x = b.dataset.id ? DB.get('borong', b.dataset.id) : null;
         if (!x) return;
-        if (b.dataset.act === 'return') window.openReturnForm(null, x.artisanId, x.id);
-        if (b.dataset.act === 'edit') window.openDistributionForm(x);
-        if (b.dataset.act === 'delete') UI.confirm('Hapus distribusi ini? Barang akan kembali ke stok gudang.', () => {
-          DB.remove('distributions', x.id); UI.toast('Dihapus', 'success'); App.refresh();
+        if (act === 'editBorong' && canEdit) borongForm(x);
+        if (act === 'delBorong' && canEdit) UI.confirm('Hapus tugas borong ' + x.employee + ' tanggal ' + U.dateID(x.date) + '?', () => {
+          DB.remove('borong', x.id); UI.toast('Dihapus', 'success'); App.refresh();
         }, true);
       }));
     }
@@ -700,14 +721,14 @@ Object.assign(window.Views, (function () {
         ['Pengrajin', DB.sortArtisansById(DB.all('artisans')).filter(match), '#/artisans', a => a.name + '  |  ' + a.id],
         ['Barang Masuk', DB.all('inbound').filter(match), '#/inbound', x => x.productName + '  |  ' + x.qty + ' pcs'],
         ['Barang Keluar', DB.all('outbound').filter(match), '#/outbound', x => x.productName + '  |  ' + x.qty + ' pcs'],
-        ['Distribusi', DB.all('distributions').filter(match), '#/distributions', x => x.artisanName + '  |  ' + x.productName],
+        ['Distribusi', DB.all('distributions').filter(match), '#/artisans', x => x.artisanName + '  |  ' + x.productName],
         ['Barang Kembali', DB.all('returns').filter(match), '#/returns', x => x.artisanName + '  |  ' + x.qty + ' pcs'],
         ['SPK', DB.all('spk').filter(match), '#/spk', x => x.no + '  |  ' + x.status]
       ];
       return UI.pageHead('Pencarian', 'Hasil untuk: "' + U.esc(q || '-') + '"', '') +
         '<div class="toolbar"><input id="qSearch" style="flex:1" placeholder="Cari SKU, nama produk, pengrajin, atau tanggal..." value="' + U.esc(q) + '"></div>' +
         groups.map(g => '<div class="card" style="margin-bottom:12px"><div class="card-head"><h3>' + g[0] + ' (' + g[1].length + ')</h3></div><div class="card-body">' +
-          (g[1].length ? g[1].slice(0, 8).map(x => '<div class="timeline-item"><div><a href="' + g[2] + (g[0] === 'Pengrajin' ? '/' + x.id : '') + '">' + U.esc(g[3](x)) + '</a><br><small>' + U.dateID(x.date || x.createdAt) + '</small></div></div>').join('') :
+          (g[1].length ? g[1].slice(0, 8).map(x => '<div class="timeline-item"><div><a href="' + g[2] + (g[0] === 'Pengrajin' ? '/' + x.id : g[0] === 'Distribusi' ? '/' + x.artisanId : '') + '">' + U.esc(g[3](x)) + '</a><br><small>' + U.dateID(x.date || x.createdAt) + '</small></div></div>').join('') :
             '<div style="color:var(--muted)">Tidak ada hasil</div>') + '</div></div>').join('');
     },
     bind(root) {
@@ -725,7 +746,7 @@ Object.assign(window.Views, (function () {
     DB.all('distributions').forEach(d => {
       const rem = DB.distRemaining(d.id);
       if (d.targetDate < t() && rem > 0) out.push({ key: 'late_' + d.id, icon: 'Deadline', title: 'Pekerjaan terlambat', text: aName(d.artisanId) + ' - ' + d.productName + ' sisa ' + U.fmt(rem) + ' pcs (target ' + U.dateID(d.targetDate) + ')', href: '#/artisans/' + d.artisanId, date: d.targetDate });
-      else if (d.targetDate >= t() && d.targetDate <= U.shiftDays(3) && rem > 0) out.push({ key: 'soon_' + d.id, icon: 'Deadline', title: 'Mendekati deadline', text: aName(d.artisanId) + ' - ' + d.productName + ' target ' + U.dateID(d.targetDate), href: '#/distributions', date: d.targetDate });
+      else if (d.targetDate >= t() && d.targetDate <= U.shiftDays(3) && rem > 0) out.push({ key: 'soon_' + d.id, icon: 'Deadline', title: 'Mendekati deadline', text: aName(d.artisanId) + ' - ' + d.productName + ' target ' + U.dateID(d.targetDate), href: '#/artisans/' + d.artisanId, date: d.targetDate });
     });
     DB.all('returns').forEach(r => {
       const pending = r.goodQty - U.sum(DB.all('qc').filter(q => q.productId === r.productId), q => q.qty);
@@ -1549,6 +1570,9 @@ Object.assign(window.Views, (function () {
       };
       if (existing) { DB.update('borong', existing.id, d); UI.toast('Data borong diperbarui', 'success'); }
       else { DB.insert('borong', d); UI.toast(assign ? 'Penugasan borong disimpan' : 'Gaji borong dicatat', 'success'); }
+      // Bersihkan filter agar catatan yang baru disimpan selalu terlihat di riwayat.
+      state.borongQ = ''; state.borongFrom = ''; state.borongTo = '';
+      state.borongEmployee = ''; state.borongAdmin = ''; state.borongType = '';
       UI.closeModal(); App.refresh();
     });
     drawItems();

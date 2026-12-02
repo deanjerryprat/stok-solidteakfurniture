@@ -14,7 +14,7 @@ window.App = (function () {
     ]},
     { group: 'Produksi', items: [
       { key: 'artisans', label: 'Pengrajin', icon: 'Pengrajin', perm: 'artisans.view' },
-      { key: 'distributions', label: 'Distribusi & Tugas Borong', icon: 'Produksi', perm: 'distributions.view' },
+      { key: 'distributions', label: 'Tugas Borong', icon: 'Borong', perm: 'distributions.view' },
       { key: 'returns', label: 'Barang Kembali & QC', icon: 'Kembali', perm: 'returns.view' },
       { key: 'spk', label: 'SPK', icon: 'SPK', perm: 'spk.view' }
     ]},
