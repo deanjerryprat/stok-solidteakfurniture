@@ -617,24 +617,26 @@ window.DB = (function () {
 
   async function pull() {
     if (!sb) return cache;
-    const out = {};
-    for (const name of TABLES) {
+    // Ambil semua tabel sekaligus. Sebelumnya satu per satu (12 request
+    // berurutan) sehingga login bisa tertahan belasan detik.
+    const rows = await Promise.all(TABLES.map(async name => {
       const { data, error } = await sb.from(name).select('*');
       if (error) {
         const raw = String(error.message || error.hint || error.details || '');
         // Tabel box baru: jangan sampai seluruh aplikasi gagal login sebelum migrasi dijalankan.
         if (name === 'boxes' && (error.code === '42P01' || /does not exist|relation/i.test(raw))) {
           console.warn('Tabel boxes belum ada. Jalankan supabase/add-boxes.sql di SQL Editor.');
-          out[name] = [];
-          continue;
+          return [name, []];
         }
         throw new Error('Gagal memuat ' + name + ': ' + error.message +
           (name === 'wages' ? '. Jalankan supabase/add-wages.sql di SQL Editor untuk membuat tabel gaji.' :
-           name === 'borong' ? '. Jalankan supabase/add-borong.sql di SQL Editor untuk membuat tabel gaji borong.' :
+           name === 'borong' ? '. Jalankan supabase/add-borong.sql di SQL Editor untuk membuat tabel borong.' :
            name === 'boxes' ? '. Jalankan supabase/add-boxes.sql di SQL Editor untuk membuat tabel box.' : ''));
       }
-      out[name] = data || [];
-    }
+      return [name, data || []];
+    }));
+    const out = {};
+    rows.forEach(([name, data]) => { out[name] = data; });
     cache = out; migratePasswords(); save(); return cache;
   }
 
