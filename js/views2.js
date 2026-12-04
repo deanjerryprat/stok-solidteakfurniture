@@ -113,6 +113,7 @@ Object.assign(window.Views, (function () {
       const canEdit = can('borong.update') || can('payroll.edit') || canAssign;
       const filterNames = names.map(n => '<option value="' + U.esc(n) + '"' + (n === state.borongEmployee ? ' selected' : '') + '>' + U.esc(n) + '</option>').join('');
       const filterAdmins = adminOpts().map(a => '<option value="' + a.value + '"' + (state.borongAdmin === a.value ? ' selected' : '') + '>' + U.esc(a.label) + '</option>').join('');
+      const pendingCount = (DB.getOutbox ? DB.getOutbox() : []).filter(o => o.table === 'borong').length;
 
       return UI.pageHead('Tugas Borong Harian', 'Penugasan borong amplas / packing; setiap tugas yang disimpan langsung tampil di riwayat',
         (canAssign ? '<button class="btn btn-primary" data-act="assignBorong">+ Tugaskan Borong Harian</button>' : '') +
@@ -123,6 +124,7 @@ Object.assign(window.Views, (function () {
         UI.statCard({ label: 'Amplas', value: U.rp(today.amplas), sub: 'hari ini', icon: 'Kayu' }) +
         UI.statCard({ label: 'Packing', value: U.rp(today.packing), sub: 'hari ini', icon: 'Produk' }) +
         '</div><br>' +
+        (pendingCount ? '<div class="notice"><strong>' + U.fmt(pendingCount) + ' catatan borong</strong> tersimpan di perangkat dan menunggu koneksi ke database. Data tidak hilang dan akan terkirim otomatis. <button type="button" class="btn btn-sm" data-act="retryBorong">Kirim Ulang Sekarang</button></div><br>' : '') +
         '<div class="notice">Tugas borong yang sudah disimpan selalu muncul di riwayat di bawah ini. Gunakan filter tanggal atau nama untuk mencari catatan lama.</div><br>' +
         '<div class="card"><div class="card-head"><h3>Riwayat Tugas Borong</h3><span class="badge badge-blue">' + U.fmt(rows.length) + ' catatan</span></div><div class="card-body">' +
         '<div class="toolbar"><input id="borongQ" placeholder="Cari admin / karyawan / pemborong..." value="' + U.esc(state.borongQ) + '">' +
@@ -161,6 +163,10 @@ Object.assign(window.Views, (function () {
         const canEdit = can('borong.update') || can('payroll.edit') || can('borong.assign');
         if (act === 'assignBorong') { if (can('borong.assign')) borongForm(null, 'assign'); return; }
         if (act === 'addBorong') { if (can('borong.create') || can('payroll.edit')) borongForm(null); return; }
+        if (act === 'retryBorong') {
+          DB.flushOutbox(false).then(out => { if (out.sent) App.refresh(); });
+          return;
+        }
         const x = b.dataset.id ? DB.get('borong', b.dataset.id) : null;
         if (!x) return;
         if (act === 'editBorong' && canEdit) borongForm(x);
@@ -1588,7 +1594,7 @@ Object.assign(window.Views, (function () {
       drawItems();
       UI.toast(filled ? 'Tarif diisi dari Database Produk: ' + filled + ' baris' : 'Semua tarif sudah diisi manual', filled ? 'success' : 'warning');
     });
-    U.$('#borongForm', m).addEventListener('submit', e => {
+    U.$('#borongForm', m).addEventListener('submit', async e => {
       e.preventDefault(); sync();
       const employee = U.$('#borongEmployeeName', m).value.trim();
       if (!employee) { UI.toast('Nama pemborong wajib diisi', 'warning'); return; }
@@ -1603,12 +1609,25 @@ Object.assign(window.Views, (function () {
         items: clean, overtimeExtra: U.num(U.$('#borongExtra', m).value),
         notes: U.$('#borongNotes', m).value.trim()
       };
-      if (existing) { DB.update('borong', existing.id, d); UI.toast('Data borong diperbarui', 'success'); }
-      else { DB.insert('borong', d); UI.toast(assign ? 'Penugasan borong disimpan' : 'Gaji borong dicatat', 'success'); }
-      // Bersihkan filter agar catatan yang baru disimpan selalu terlihat di riwayat.
-      state.borongQ = ''; state.borongFrom = ''; state.borongTo = '';
-      state.borongEmployee = ''; state.borongAdmin = ''; state.borongType = '';
-      UI.closeModal(); App.refresh();
+      const submitBtn = U.$('#borongForm button[type="submit"]', m);
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Menyimpan...'; }
+      try {
+        const res = existing
+          ? await DB.updateAsync('borong', existing.id, d)
+          : await DB.insertAsync('borong', d);
+        // Bersihkan filter agar catatan yang baru disimpan selalu terlihat di riwayat.
+        state.borongQ = ''; state.borongFrom = ''; state.borongTo = '';
+        state.borongEmployee = ''; state.borongAdmin = ''; state.borongType = '';
+        UI.closeModal(); App.refresh();
+        if (res.ok) {
+          UI.toast(existing ? 'Data borong diperbarui dan tersimpan' : (assign ? 'Penugasan borong disimpan' : 'Gaji borong dicatat dan tersimpan'), 'success');
+        } else {
+          UI.toast('Tersimpan di perangkat ini. Koneksi ke database belum berhasil, data akan dikirim otomatis saat online.', 'warning');
+        }
+      } catch (err) {
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Simpan'; }
+        UI.toast('Gagal menyimpan borong: ' + err.message, 'error');
+      }
     });
     drawItems();
   }

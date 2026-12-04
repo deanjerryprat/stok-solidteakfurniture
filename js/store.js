@@ -7,6 +7,8 @@ window.DB = (function () {
   const DISABLE_KEY = 'furniture_supabase_disabled';
   const BACKUP_KEY = 'furniture_backup_config';
   const PREPULL_KEY = 'furniture_stock_db_prepull';
+  const DELETED_KEY = 'furniture_deleted_v1';
+  const OUTBOX_KEY = 'furniture_outbox_v1';
   const CAT_KEY = 'furniture_categories';
   const PAYROLL_EMP_KEY = 'furniture_payroll_employees';
   const PAYROLL_ADJ_KEY = 'furniture_payroll_adjustments';
@@ -364,7 +366,7 @@ window.DB = (function () {
       const rows = Array.isArray(rec.data[name]) ? rec.data[name] : [];
       if (!rows.length) continue;
       const have = new Set((db[name] || []).map(r => r.id));
-      const missing = rows.filter(r => r && r.id && !have.has(r.id));
+      const missing = rows.filter(r => r && r.id && !have.has(r.id) && !isDeleted(name, r.id));
       if (!missing.length) continue;
       if (isSupabase()) {
         const payload = sbPayload(name, missing);
@@ -380,6 +382,125 @@ window.DB = (function () {
     }
     save();
     return out;
+  }
+
+  /* ---------- Penanda data yang sudah dihapus ---------- */
+  // Dipakai agar pemulihan cadangan tidak menghidupkan lagi baris yang
+  // sengaja dihapus pengguna.
+  function readDeleted() {
+    try {
+      const obj = JSON.parse(localStorage.getItem(DELETED_KEY) || '{}');
+      return obj && typeof obj === 'object' ? obj : {};
+    } catch (e) { return {}; }
+  }
+  function writeDeleted(obj) {
+    try { localStorage.setItem(DELETED_KEY, JSON.stringify(obj)); } catch (e) { /* abaikan */ }
+  }
+  function markDeleted(name, ids) {
+    const d = readDeleted();
+    const list = Array.isArray(d[name]) ? d[name] : [];
+    (Array.isArray(ids) ? ids : [ids]).forEach(id => {
+      if (id && !list.includes(id)) list.push(id);
+    });
+    // Batasi agar tidak tumbuh tanpa henti.
+    d[name] = list.slice(-800);
+    writeDeleted(d);
+  }
+  function clearDeleted(name, id) {
+    const d = readDeleted();
+    if (!Array.isArray(d[name])) return;
+    const next = d[name].filter(x => x !== id);
+    if (next.length !== d[name].length) { d[name] = next; writeDeleted(d); }
+  }
+  function isDeleted(name, id) {
+    const d = readDeleted();
+    return Array.isArray(d[name]) && d[name].includes(id);
+  }
+
+  /* ---------- Antrean sinkron tahan putus koneksi ---------- */
+  // Setiap perubahan saat mode Supabase dicatat dulu di antrean ini.
+  // Bila pengiriman gagal, data tetap tersimpan di perangkat dan dikirim
+  // ulang otomatis. Data tidak pernah dibuang oleh pull() hanya karena
+  // koneksi ke Supabase sedang bermasalah.
+  function readOutbox() {
+    try {
+      const list = JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]');
+      return Array.isArray(list) ? list : [];
+    } catch (e) { return []; }
+  }
+  function writeOutbox(list) {
+    try { localStorage.setItem(OUTBOX_KEY, JSON.stringify((list || []).slice(-600))); }
+    catch (e) { console.warn('Gagal menyimpan antrean sinkron', e); }
+  }
+  function queueOp(name, op, rows) {
+    const list = readOutbox();
+    const items = Array.isArray(rows) ? rows : [rows];
+    items.forEach(row => {
+      const id = row && row.id;
+      if (!id) return;
+      // Operasi terbaru untuk baris yang sama menggantikan yang lama.
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i] && list[i].table === name && list[i].id === id) list.splice(i, 1);
+      }
+      list.push({
+        table: name,
+        id: id,
+        op: op,
+        payload: op === 'delete' ? null : JSON.parse(JSON.stringify(row)),
+        at: new Date().toISOString()
+      });
+    });
+    writeOutbox(list);
+  }
+  // Terapkan perubahan yang belum terkirim ke atas data hasil tarik Supabase,
+  // sehingga baris baru/edit lokal tidak hilang sebelum sempat tersinkron.
+  function applyOutbox(db) {
+    readOutbox().forEach(op => {
+      if (!op || !op.table || !op.id) return;
+      if (!Array.isArray(db[op.table])) db[op.table] = [];
+      const i = db[op.table].findIndex(r => r && r.id === op.id);
+      if (op.op === 'delete') {
+        if (i >= 0) db[op.table].splice(i, 1);
+        return;
+      }
+      if (!op.payload) return;
+      const row = JSON.parse(JSON.stringify(op.payload));
+      if (i >= 0) db[op.table][i] = Object.assign({}, db[op.table][i], row);
+      else db[op.table].push(row);
+    });
+    return db;
+  }
+  async function flushOutbox(silent) {
+    if (!isSupabase()) return { sent: 0, failed: readOutbox().length };
+    const list = readOutbox();
+    if (!list.length) return { sent: 0, failed: 0 };
+    const remaining = [];
+    let sent = 0;
+    for (const op of list) {
+      try {
+        let res;
+        if (op.op === 'delete') {
+          res = await sb.from(op.table).delete().eq('id', op.id);
+        } else {
+          // upsert membuat pengiriman ulang aman (tidak menggandakan baris).
+          res = await sb.from(op.table).upsert(sbPayload(op.table, op.payload), { onConflict: 'id' });
+        }
+        if (res.error) throw res.error;
+        sent++;
+      } catch (e) {
+        op.error = e.message || String(e);
+        remaining.push(op);
+      }
+    }
+    writeOutbox(remaining);
+    if (!silent && window.UI && typeof UI.toast === 'function') {
+      if (remaining.length) {
+        UI.toast('Sebagian data belum terkirim (' + remaining.length + ' baris). Tetap tersimpan di perangkat dan akan dicoba otomatis.', 'warning');
+      } else if (sent) {
+        UI.toast(sent + ' data berhasil disinkronkan ke Supabase', 'success');
+      }
+    }
+    return { sent: sent, failed: remaining.length };
   }
 
   /* ---------- Kategori produk (semua dibuat & dikelola manual) ---------- */
@@ -663,27 +784,35 @@ window.DB = (function () {
     sb = client; mode = 'supabase';
     localStorage.setItem(MODE_KEY, 'supabase'); saveConfig(cfg);
     await pull();
+    // Kirim dulu perubahan yang tertunda dari sesi sebelumnya.
+    await flushOutbox(true);
 
-    // Isi tabel Supabase yang masih kosong dengan data dari browser ini.
-    // Sebelumnya hanya dilakukan bila produk kosong, sehingga borong/distribusi
-    // lokal bisa hilang saat tabel online-nya belum pernah terisi.
-    let filled = 0;
+    // Unggah data browser yang belum ada di Supabase. Riwayat borong selalu
+    // diunggah walau tabel online sudah berisi data lain, karena catatan borong
+    // paling mudah hilang saat berpindah perangkat atau koneksi.
+    const upload = [];
     for (const name of TABLES) {
       if (name === 'users') continue;
       const localRows = Array.isArray(snapshot[name]) ? snapshot[name] : [];
       if (!localRows.length) continue;
-      if (Array.isArray(cache[name]) && cache[name].length) continue;
-      const { error } = await sb.from(name).insert(sbPayload(name, localRows));
-      if (error) {
-        console.warn('Tabel ' + name + ' tidak diisi dari data lokal:', error.message);
-      } else {
-        filled += localRows.length;
-      }
+      const remoteIds = new Set((cache[name] || []).map(r => r.id));
+      const remoteEmpty = !(Array.isArray(cache[name]) && cache[name].length);
+      const missing = localRows.filter(r => r && r.id && !remoteIds.has(r.id) && !isDeleted(name, r.id));
+      if (!missing.length) continue;
+      if (name !== 'borong' && !remoteEmpty) continue;
+      queueOp(name, 'insert', missing);
+      upload.push(name + ' (' + missing.length + ')');
     }
-    if (filled) {
-      await pull();
-      if (window.UI && typeof UI.toast === 'function') {
-        UI.toast('Data lokal yang belum ada di Supabase berhasil diunggah (' + filled + ' baris).', 'success');
+    if (upload.length) {
+      const out = await flushOutbox(true);
+      if (out.sent) {
+        await pull();
+        if (window.UI && typeof UI.toast === 'function') {
+          UI.toast('Data lokal yang belum ada di Supabase diunggah: ' + out.sent + ' baris.', 'success');
+        }
+      }
+      if (out.failed && window.UI && typeof UI.toast === 'function') {
+        UI.toast('Sebagian data lokal belum terkirim dan tetap tersimpan di perangkat. Akan dicoba otomatis.', 'warning');
       }
     }
     return true;
@@ -717,12 +846,24 @@ window.DB = (function () {
     }));
     const out = {};
     rows.forEach(([name, data]) => { out[name] = data; });
+    // Jangan hidupkan lagi baris yang sudah sengaja dihapus di perangkat ini.
+    const del = readDeleted();
+    TABLES.forEach(name => {
+      const ids = del[name];
+      if (!Array.isArray(ids) || !ids.length || !Array.isArray(out[name])) return;
+      const set = new Set(ids);
+      out[name] = out[name].filter(r => !set.has(r.id));
+    });
+    // Jangan buang perubahan lokal yang belum sempat terkirim.
+    applyOutbox(out);
     cache = out; migratePasswords(); save(); return cache;
   }
 
   async function syncNow() {
     if (!isSupabase()) return false;
     snapshotPrePull('sebelum menarik data terbaru');
+    // Kirim dulu perubahan yang tertunda, baru tarik data terbaru.
+    await flushOutbox(true);
     await pull(); return true;
   }
 
@@ -732,9 +873,9 @@ window.DB = (function () {
       if (error) throw error;
       return { ok: true };
     } catch (e) {
-      UI.toast('Gagal sinkron ke Supabase (' + label + '): ' + e.message, 'error');
-      snapshotPrePull('sebelum memuat ulang setelah gagal sinkron');
-      try { await pull(); } catch (ignore) {}
+      // Jangan tarik ulang data saat gagal: tarikan justru bisa menimpa
+      // perubahan lokal yang belum tersimpan ke Supabase.
+      UI.toast('Gagal sinkron ke Supabase (' + label + '): ' + e.message + '. Perubahan tetap tersimpan di perangkat.', 'error');
       if (window.App) App.refresh();
       return { ok: false, error: e };
     }
@@ -794,7 +935,9 @@ window.DB = (function () {
   function applyInsert(name, obj) {
     const db = load();
     const row = Object.assign({ id: obj.id || U.uid(name.slice(0, 3)), createdAt: new Date().toISOString() }, obj);
-    db[name].push(row); save();
+    db[name].push(row);
+    clearDeleted(name, row.id);
+    save();
     return row;
   }
   function applyUpdate(name, id, patch) {
@@ -805,43 +948,66 @@ window.DB = (function () {
   }
   function insert(name, obj) {
     const row = applyInsert(name, obj);
-    if (isSupabase()) queue(() => sb.from(name).insert(sbPayload(name, row)), 'tambah ' + name);
+    if (isSupabase()) { queueOp(name, 'insert', row); flushOutbox(true); }
     return row;
   }
   function update(name, id, patch) {
     const row = applyUpdate(name, id, patch);
-    if (row && isSupabase()) queue(() => sb.from(name).update(sbPayload(name, patch)).eq('id', id), 'update ' + name);
+    if (row && isSupabase()) { queueOp(name, 'update', row); flushOutbox(true); }
     return row;
   }
   // Versi await: dipakai form yang harus memastikan data tersimpan sebelum tutorial sukses.
   async function insertAsync(name, obj) {
     const row = applyInsert(name, obj);
-    const res = isSupabase() ? await queue(() => sb.from(name).insert(sbPayload(name, row)), 'tambah ' + name) : { ok: true };
-    return Object.assign({ row }, res);
+    if (!isSupabase()) return { row: row, ok: true, error: null };
+    queueOp(name, 'insert', row);
+    await flushOutbox(true);
+    const pending = readOutbox().some(o => o.table === name && o.id === row.id);
+    return {
+      row: row,
+      ok: !pending,
+      error: pending ? new Error('Belum terkirim ke Supabase, tetapi data tersimpan di perangkat dan akan dikirim otomatis') : null
+    };
   }
   async function updateAsync(name, id, patch) {
     const row = applyUpdate(name, id, patch);
     if (!row) return { ok: false, row: null, error: new Error('Data tidak ditemukan') };
-    const res = isSupabase() ? await queue(() => sb.from(name).update(sbPayload(name, patch)).eq('id', id), 'update ' + name) : { ok: true };
-    return Object.assign({ row }, res);
+    if (!isSupabase()) return { row: row, ok: true, error: null };
+    queueOp(name, 'update', row);
+    await flushOutbox(true);
+    const pending = readOutbox().some(o => o.table === name && o.id === id);
+    return {
+      row: row,
+      ok: !pending,
+      error: pending ? new Error('Belum terkirim ke Supabase, tetapi data tersimpan di perangkat dan akan dikirim otomatis') : null
+    };
   }
   function remove(name, id) {
     const db = load();
     db[name] = db[name].filter(x => x.id !== id); save();
-    if (isSupabase()) queue(() => sb.from(name).delete().eq('id', id), 'hapus ' + name);
+    markDeleted(name, id);
+    if (isSupabase()) { queueOp(name, 'delete', { id: id }); flushOutbox(true); }
   }
   function removeMany(name, ids) {
     const db = load();
     const set = new Set(ids);
     db[name] = db[name].filter(x => !set.has(x.id)); save();
-    if (isSupabase() && ids.length) queue(() => sb.from(name).delete().in('id', ids), 'hapus ' + ids.length + ' ' + name);
+    markDeleted(name, ids);
+    if (isSupabase() && ids.length) {
+      queueOp(name, 'delete', ids.map(id => ({ id: id })));
+      flushOutbox(true);
+    }
   }
   function updateMany(name, ids, patch) {
     const db = load();
     const set = new Set(ids);
-    db[name].forEach(row => { if (set.has(row.id)) Object.assign(row, patch); });
+    const changed = [];
+    db[name].forEach(row => { if (set.has(row.id)) { Object.assign(row, patch); changed.push(row); } });
     save();
-    if (isSupabase() && ids.length) queue(() => sb.from(name).update(sbPayload(name, patch)).in('id', ids), 'update ' + ids.length + ' ' + name);
+    if (isSupabase() && changed.length) {
+      queueOp(name, 'update', changed);
+      flushOutbox(true);
+    }
   }
   // Ubah ID/nama pengrajin dan semua riwayat yang mereferensikannya.
   function renameArtisan(oldId, newId, newName) {
@@ -1198,7 +1364,7 @@ window.DB = (function () {
     getPayrollEmployees, savePayrollEmployees, addPayrollEmployee, updatePayrollEmployee, deletePayrollEmployee,
     getPayrollAdjustment, savePayrollAdjustment,
     getConfig, saveConfig, getBackupConfig, saveBackupConfig, pushBackup, connectSupabase, useLocal, isSupabase, isConfigured, autoConnectEnabled, pull, syncNow,
-    snapshotPrePull, getPrePullBackup, restorePrePullBackup,
+    snapshotPrePull, getPrePullBackup, restorePrePullBackup, flushOutbox, getOutbox: readOutbox,
     qtyIn, qtyOut, qtyOutNet, qtyDist, qtyReturn, qtyReturnSource, qtyAfkirArtisan, qtyQc, qtyQcPassed, qtyQcPassedAll, qtyQcRejected,
     stock, totals, opsSummary, dailyWorkSummary, payrollSummary, payrollWeek, wageTotal,
     boxVolume, boxTotalM3, boxSizeText, boxSummary,
