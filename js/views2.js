@@ -842,8 +842,21 @@ Object.assign(window.Views, (function () {
       const cfg = DB.getConfig() || {};
       const bk = DB.getBackupConfig() || {};
       const online = DB.isSupabase();
+      const pp = DB.getPrePullBackup();
+      const ppBorong = pp && pp.counts ? (pp.counts.borong || 0) : 0;
+      const ppDist = pp && pp.counts ? (pp.counts.distributions || 0) : 0;
       return UI.pageHead('Pengaturan Database', 'Hubungkan aplikasi ke Supabase (database bersama gratis)',
         online ? '<span class="badge badge-green">MODE SUPABASE</span>' : '<span class="badge badge-yellow">MODE LOKAL</span>') +
+        (pp ? '<div class="card"><div class="card-head"><h3>Cadangan Sebelum Sinkron</h3><span class="badge badge-yellow">' + U.dateTime(pp.savedAt) + '</span></div><div class="card-body">' +
+        '<div class="notice">Salinan data browser sebelum menarik data Supabase. Berisi <strong>' + ppBorong + '</strong> catatan borong dan <strong>' + ppDist + '</strong> data distribusi.</div><br>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+        '<button class="btn" id="ppDownload">Unduh Cadangan</button>' +
+        '<button class="btn btn-primary" id="ppRestore">Pulihkan Data yang Hilang</button>' +
+        '</div></div></div><br>' : '') +
+        '<div class="card"><div class="card-head"><h3>Penyelamat Data</h3></div><div class="card-body">' +
+        '<div class="notice">Jika data borong pernah tersimpan di perangkat lain, buka halaman penyelamat di perangkat itu. Halaman tersebut hanya membaca data browser dan tidak menyentuh Supabase.</div><br>' +
+        '<a class="btn" href="rescue.html" target="_blank" rel="noopener">Buka Penyelamat Data</a>' +
+        '</div></div><br>' +
         '<div class="card"><div class="card-head"><h3>Koneksi Supabase</h3></div><div class="card-body">' +
         '<div class="notice">Status saat ini: <strong>' + (online ? 'Terhubung ke Supabase - data bersama lintas perangkat & user' : 'Data tersimpan di browser perangkat ini saja') + '</strong></div><br>' +
         '<div class="form-grid">' +
@@ -903,6 +916,28 @@ Object.assign(window.Views, (function () {
       local.addEventListener('click', () => {
         UI.confirm('Kembali ke mode lokal? Data di Supabase tetap tersimpan, tetapi aplikasi akan memakai data di browser ini.', () => {
           DB.useLocal(); App.refresh();
+        });
+      });
+
+      const ppDownload = U.$('#ppDownload', root);
+      if (ppDownload) ppDownload.addEventListener('click', () => {
+        const rec = DB.getPrePullBackup();
+        if (!rec || !rec.data) { UI.toast('Cadangan sebelum sinkron tidak ditemukan', 'error'); return; }
+        U.download('backup-sebelum-sinkron-' + U.today() + '.json', JSON.stringify(rec.data, null, 2), 'application/json');
+        UI.toast('Cadangan sebelum sinkron diunduh', 'success');
+      });
+      const ppRestore = U.$('#ppRestore', root);
+      if (ppRestore) ppRestore.addEventListener('click', () => {
+        UI.confirm('Pulihkan data dari cadangan sebelum sinkron? Data yang sudah ada tidak dihapus; hanya baris yang belum ada yang ditambahkan.', async () => {
+          ppRestore.disabled = true; ppRestore.textContent = 'Memulihkan...';
+          try {
+            const out = await DB.restorePrePullBackup();
+            UI.toast('Pemulihan selesai: ' + U.fmt(out.total) + ' baris ditambahkan' + (out.error ? '. Sebagian gagal: ' + out.error : ''), out.error ? 'warning' : 'success');
+            App.refresh();
+          } catch (e) {
+            UI.toast(e.message, 'error');
+            ppRestore.disabled = false; ppRestore.textContent = 'Pulihkan Data yang Hilang';
+          }
         });
       });
 

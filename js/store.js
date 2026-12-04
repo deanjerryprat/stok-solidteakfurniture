@@ -6,6 +6,7 @@ window.DB = (function () {
   const MODE_KEY = 'furniture_db_mode';
   const DISABLE_KEY = 'furniture_supabase_disabled';
   const BACKUP_KEY = 'furniture_backup_config';
+  const PREPULL_KEY = 'furniture_stock_db_prepull';
   const CAT_KEY = 'furniture_categories';
   const PAYROLL_EMP_KEY = 'furniture_payroll_employees';
   const PAYROLL_ADJ_KEY = 'furniture_payroll_adjustments';
@@ -315,6 +316,72 @@ window.DB = (function () {
     scheduleBackup();
   }
 
+  /* ---------- Cadangan otomatis sebelum data ditarik dari Supabase ---------- */
+  // Sebelum cache lokal diganti dengan isi tabel Supabase, simpan salinannya.
+  // Tujuannya agar catatan lokal yang belum pernah tersinkron (mis. borong)
+  // tidak hilang permanen ketika database online masih kosong.
+  function snapshotPrePull(reason) {
+    try {
+      const snap = JSON.parse(JSON.stringify(load()));
+      const counts = {};
+      TABLES.forEach(k => { counts[k] = Array.isArray(snap[k]) ? snap[k].length : 0; });
+      const rec = {
+        savedAt: new Date().toISOString(),
+        reason: reason || 'sebelum sinkron Supabase',
+        counts: counts,
+        data: snap
+      };
+      try {
+        localStorage.setItem(PREPULL_KEY, JSON.stringify(rec));
+      } catch (quotaError) {
+        // Foto besar bisa membuat salinan melebihi kuota; simpan versi teksnya.
+        (snap.products || []).forEach(p => {
+          if (typeof p.photo === 'string' && p.photo.length > 1000) delete p.photo;
+        });
+        localStorage.setItem(PREPULL_KEY, JSON.stringify(rec));
+      }
+      return rec;
+    } catch (e) {
+      console.warn('Gagal membuat cadangan sebelum sinkron', e);
+      return null;
+    }
+  }
+  function getPrePullBackup() {
+    try {
+      const raw = localStorage.getItem(PREPULL_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+  // Tambahkan baris dari cadangan pra-sinkron yang belum ada di data saat ini.
+  // Data yang sudah ada tidak dihapus dan tidak ditimpa.
+  async function restorePrePullBackup() {
+    const rec = getPrePullBackup();
+    if (!rec || !rec.data) throw new Error('Cadangan sebelum sinkron tidak ditemukan.');
+    const db = load();
+    const out = { total: 0, tables: {}, error: '' };
+    for (const name of TABLES) {
+      if (name === 'users') continue;
+      const rows = Array.isArray(rec.data[name]) ? rec.data[name] : [];
+      if (!rows.length) continue;
+      const have = new Set((db[name] || []).map(r => r.id));
+      const missing = rows.filter(r => r && r.id && !have.has(r.id));
+      if (!missing.length) continue;
+      if (isSupabase()) {
+        const payload = sbPayload(name, missing);
+        const { error } = await sb.from(name).upsert(payload, { onConflict: 'id' });
+        if (error) {
+          out.error += name + ': ' + error.message + '. ';
+          continue;
+        }
+      }
+      db[name] = (db[name] || []).concat(JSON.parse(JSON.stringify(missing)));
+      out.tables[name] = missing.length;
+      out.total += missing.length;
+    }
+    save();
+    return out;
+  }
+
   /* ---------- Kategori produk (semua dibuat & dikelola manual) ---------- */
   // Tidak ada kategori bawaan. Kategori lama yang masih dipakai produk
   // diangkat sekali ke daftar kelolaan agar tetap bisa diubah/dihapus.
@@ -592,19 +659,32 @@ window.DB = (function () {
     }
 
     const snapshot = JSON.parse(JSON.stringify(load()));
+    snapshotPrePull('sebelum menyambung ke Supabase');
     sb = client; mode = 'supabase';
     localStorage.setItem(MODE_KEY, 'supabase'); saveConfig(cfg);
     await pull();
 
-    // Isi data contoh ke Supabase pada koneksi pertama kali (kecuali users, sudah dibuat schema.sql)
-    if (!cache.products.length) {
-      for (const name of TABLES.filter(n => n !== 'users')) {
-        if (snapshot[name] && snapshot[name].length) {
-          const { error } = await sb.from(name).insert(sbPayload(name, snapshot[name]));
-          if (error) throw new Error('Gagal mengunggah data contoh (' + name + '): ' + error.message);
-        }
+    // Isi tabel Supabase yang masih kosong dengan data dari browser ini.
+    // Sebelumnya hanya dilakukan bila produk kosong, sehingga borong/distribusi
+    // lokal bisa hilang saat tabel online-nya belum pernah terisi.
+    let filled = 0;
+    for (const name of TABLES) {
+      if (name === 'users') continue;
+      const localRows = Array.isArray(snapshot[name]) ? snapshot[name] : [];
+      if (!localRows.length) continue;
+      if (Array.isArray(cache[name]) && cache[name].length) continue;
+      const { error } = await sb.from(name).insert(sbPayload(name, localRows));
+      if (error) {
+        console.warn('Tabel ' + name + ' tidak diisi dari data lokal:', error.message);
+      } else {
+        filled += localRows.length;
       }
+    }
+    if (filled) {
       await pull();
+      if (window.UI && typeof UI.toast === 'function') {
+        UI.toast('Data lokal yang belum ada di Supabase berhasil diunggah (' + filled + ' baris).', 'success');
+      }
     }
     return true;
   }
@@ -642,6 +722,7 @@ window.DB = (function () {
 
   async function syncNow() {
     if (!isSupabase()) return false;
+    snapshotPrePull('sebelum menarik data terbaru');
     await pull(); return true;
   }
 
@@ -652,6 +733,7 @@ window.DB = (function () {
       return { ok: true };
     } catch (e) {
       UI.toast('Gagal sinkron ke Supabase (' + label + '): ' + e.message, 'error');
+      snapshotPrePull('sebelum memuat ulang setelah gagal sinkron');
       try { await pull(); } catch (ignore) {}
       if (window.App) App.refresh();
       return { ok: false, error: e };
@@ -681,6 +763,7 @@ window.DB = (function () {
     if (!obj || !Array.isArray(obj.products) || !Array.isArray(obj.artisans)) return false;
     TABLES.forEach(k => { if (!Array.isArray(obj[k])) obj[k] = []; });
     if (isSupabase()) {
+      snapshotPrePull('sebelum memulihkan data dari file cadangan');
       const keepUsers = (load().users || []).slice();
       for (const name of TABLES.filter(n => n !== 'users')) {
         const { error } = await sb.from(name).delete().neq('id', '');
@@ -1115,6 +1198,7 @@ window.DB = (function () {
     getPayrollEmployees, savePayrollEmployees, addPayrollEmployee, updatePayrollEmployee, deletePayrollEmployee,
     getPayrollAdjustment, savePayrollAdjustment,
     getConfig, saveConfig, getBackupConfig, saveBackupConfig, pushBackup, connectSupabase, useLocal, isSupabase, isConfigured, autoConnectEnabled, pull, syncNow,
+    snapshotPrePull, getPrePullBackup, restorePrePullBackup,
     qtyIn, qtyOut, qtyOutNet, qtyDist, qtyReturn, qtyReturnSource, qtyAfkirArtisan, qtyQc, qtyQcPassed, qtyQcPassedAll, qtyQcRejected,
     stock, totals, opsSummary, dailyWorkSummary, payrollSummary, payrollWeek, wageTotal,
     boxVolume, boxTotalM3, boxSizeText, boxSummary,

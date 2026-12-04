@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<title>Penyelamat Data - STOCK SOLID TEAK FURNITURE</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; background: #f1f5f9; color: #0f172a; }
+  main { max-width: 780px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  .lead { color: #475569; margin: 0 0 18px; line-height: 1.55; }
+  .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 18px; margin-bottom: 16px; box-shadow: 0 6px 18px rgba(15, 23, 42, .05); }
+  .status { font-weight: 600; padding: 12px 14px; border-radius: 10px; margin-bottom: 16px; line-height: 1.5; }
+  .ok { background: #dcfce7; color: #166534; }
+  .warn { background: #fef3c7; color: #92400e; }
+  .bad { background: #fee2e2; color: #991b1b; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+  th { color: #475569; font-weight: 600; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .hi { background: #eff6ff; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin: 4px 0 0; }
+  button, .btn { appearance: none; border: 0; border-radius: 10px; padding: 11px 16px; font-size: 14px; font-weight: 600; cursor: pointer; background: #0f766e; color: #fff; text-decoration: none; display: inline-block; }
+  button.secondary { background: #e2e8f0; color: #0f172a; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  textarea { width: 100%; min-height: 130px; margin-top: 14px; padding: 10px; border: 1px solid #cbd5e1; border-radius: 10px; font-family: Consolas, monospace; font-size: 12px; }
+  .note { color: #64748b; font-size: 13px; line-height: 1.6; }
+  .meta { font-size: 13px; color: #475569; line-height: 1.7; }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #e2e8f0; font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Penyelamat Data</h1>
+  <p class="lead">Halaman ini hanya membaca data yang tersimpan di browser ini. Halaman ini tidak terhubung ke Supabase dan tidak mengubah data apa pun.</p>
+  <div id="status" class="status warn">Memeriksa data browser...</div>
+  <div id="summary" class="card" hidden></div>
+  <div class="card">
+    <div class="actions">
+      <button id="dlAll" disabled>Unduh Semua Data (JSON)</button>
+      <button id="dlBorong" class="secondary" disabled>Unduh Data Borong Saja</button>
+      <button id="copyBorong" class="secondary" disabled>Salin Data Borong</button>
+    </div>
+    <textarea id="out" readonly placeholder="Ringkasan data akan tampil di sini."></textarea>
+    <p class="note">Simpan file unduhan ke tempat aman. Jangan hapus data browser atau uninstall aplikasi sebelum file cadangan berhasil diunduh dan dikirim.</p>
+  </div>
+</main>
+<script>
+(function () {
+  'use strict';
+  var KEY = 'furniture_stock_db_v1';
+  var TABLES = ['products', 'artisans', 'inbound', 'outbound', 'distributions', 'returns', 'qc', 'spk', 'wages', 'borong', 'boxes', 'users'];
+  var NAMES = {
+    products: 'Produk', artisans: 'Pengrajin', inbound: 'Barang Masuk', outbound: 'Barang Keluar',
+    distributions: 'Distribusi', returns: 'Barang Kembali', qc: 'QC', spk: 'SPK',
+    wages: 'Gaji Karyawan', borong: 'Borong Amplas/Packing', boxes: 'Stok Box', users: 'Pengguna'
+  };
+  var db = null;
+  var loadedAt = new Date();
+
+  function byId(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function setStatus(text, cls) {
+    var el = byId('status');
+    el.textContent = text;
+    el.className = 'status ' + cls;
+  }
+  function download(name, content, type) {
+    var blob = new Blob([content], { type: type || 'application/json' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1500);
+  }
+  function borongTotal(b) {
+    var total = Number(b && b.overtimeExtra) || 0;
+    (b && b.items || []).forEach(function (it) {
+      total += (Number(it.qty) || 0) * (Number(it.rate) || 0) + (Number(it.overtime) || 0);
+    });
+    return total;
+  }
+  function rupiah(n) { return 'Rp ' + (Number(n) || 0).toLocaleString('id-ID'); }
+
+  try {
+    var raw = localStorage.getItem(KEY);
+    if (!raw) {
+      setStatus('Data aplikasi tidak ditemukan di browser ini. Coba buka halaman ini di perangkat atau browser yang dipakai menyimpan data borong.', 'bad');
+      byId('out').value = 'Tidak ada data pada kunci ' + KEY + '.';
+      return;
+    }
+    db = JSON.parse(raw);
+  } catch (e) {
+    setStatus('Data browser tidak bisa dibaca: ' + e.message, 'bad');
+    return;
+  }
+
+  var borong = Array.isArray(db.borong) ? db.borong : [];
+  var dist = Array.isArray(db.distributions) ? db.distributions : [];
+  var mode = '';
+  var cfg = false;
+  try { mode = localStorage.getItem('furniture_db_mode') || 'local'; } catch (e) {}
+  try { cfg = !!localStorage.getItem('furniture_supabase_config'); } catch (e) {}
+
+  var rows = TABLES.map(function (t) {
+    var n = Array.isArray(db[t]) ? db[t].length : 0;
+    var hi = (t === 'borong') ? ' class="hi"' : '';
+    return '<tr' + hi + '><td>' + esc(NAMES[t] || t) + '</td><td class="num"><strong>' + n + '</strong></td></tr>';
+  }).join('');
+
+  var latest = borong.slice().sort(function (a, b) {
+    return String(b.date || '').localeCompare(String(a.date || ''));
+  }).slice(0, 8).map(function (b) {
+    var items = Array.isArray(b.items) ? b.items.length : 0;
+    var done = 0;
+    (b.items || []).forEach(function (it) { done += Number(it.qty) || 0; });
+    return '<tr><td>' + esc(b.date || '-') + '</td><td>' + esc(b.employee || '-') + '</td><td>' + esc(b.type || '-') + '</td><td class="num">' + done + ' / ' + items + ' item</td><td class="num">' + rupiah(borongTotal(b)) + '</td></tr>';
+  }).join('');
+
+  var summary = byId('summary');
+  summary.hidden = false;
+  summary.innerHTML =
+    '<div class="meta"><span class="pill">Mode: ' + esc(mode) + '</span> <span class="pill">Supabase: ' + (cfg ? 'pernah diatur' : 'belum diatur') + '</span> <span class="pill">Dibaca: ' + esc(loadedAt.toLocaleString('id-ID')) + '</span></div>' +
+    '<h2 style="font-size:16px;margin:16px 0 8px">Jumlah data per tabel</h2>' +
+    '<table><thead><tr><th>Tabel</th><th style="text-align:right">Jumlah</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    (borong.length ? '<h2 style="font-size:16px;margin:18px 0 8px">Catatan borong terbaru</h2><table><thead><tr><th>Tanggal</th><th>Pemborong</th><th>Jenis</th><th style="text-align:right">Selesai / Item</th><th style="text-align:right">Upah</th></tr></thead><tbody>' + latest + '</tbody></table>' : '');
+
+  if (borong.length) {
+    setStatus('Ditemukan ' + borong.length + ' catatan borong di browser ini. Unduh cadangannya sekarang sebelum aplikasi dibuka.', 'ok');
+  } else if (dist.length) {
+    setStatus('Tidak ada catatan borong, tetapi ada ' + dist.length + ' data distribusi di browser ini.', 'warn');
+  } else {
+    setStatus('Tidak ada catatan borong di browser ini. Coba halaman ini di perangkat atau browser lain yang dipakai menyimpan data.', 'warn');
+  }
+
+  byId('dlAll').disabled = false;
+  byId('dlAll').addEventListener('click', function () {
+    var name = 'backup-stok-furniture-' + loadedAt.toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.json';
+    download(name, JSON.stringify(db, null, 2));
+    byId('out').value = 'Cadangan lengkap diunduh: ' + name;
+  });
+
+  var borongJson = JSON.stringify(borong, null, 2);
+  if (borong.length) {
+    byId('dlBorong').disabled = false;
+    byId('copyBorong').disabled = false;
+  }
+  byId('dlBorong').addEventListener('click', function () {
+    var name = 'data-borong-' + loadedAt.toISOString().slice(0, 10) + '.json';
+    download(name, borongJson);
+    byId('out').value = borongJson;
+  });
+  byId('copyBorong').addEventListener('click', function () {
+    byId('out').value = borongJson;
+    byId('out').select();
+    var done = function () { byId('out').value = 'Data borong disalin. Tempel ke chat atau simpan sebagai file.'; };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(borongJson).then(done, function () { document.execCommand('copy'); done(); });
+    } else {
+      document.execCommand('copy');
+      done();
+    }
+  });
+})();
+</script>
+</body>
+</html>
