@@ -260,11 +260,11 @@ grant execute on function public.authenticate(text, text) to anon, authenticated
 
 -- ---------- AKUN BAWAAN ----------
 insert into public.users (id, username, password, name, role, active) values
-  ('U1', 'admin',      encode(extensions.digest('furn|Jati2026!Admin', 'sha256'), 'hex'), 'Administrator',      'ADMIN',      true),
-  ('U2', 'gudang',     encode(extensions.digest('furn|Jati2026!Gudang', 'sha256'), 'hex'), 'Budi (Gudang)',      'GUDANG',     true),
-  ('U3', 'purchasing', encode(extensions.digest('furn|Jati2026!Purchasing', 'sha256'), 'hex'), 'Sari (Purchasing)', 'PURCHASING', true),
-  ('U4', 'produksi',   encode(extensions.digest('furn|Jati2026!Produksi', 'sha256'), 'hex'), 'Rangga (Produksi)',  'PRODUKSI',   true),
-  ('U5', 'manager',    encode(extensions.digest('furn|Jati2026!Manager', 'sha256'), 'hex'), 'Pak Direktur',       'MANAGER',    true)
+  ('U1', 'admin',      encode(extensions.digest('furn|StfAdmin2026!', 'sha256'), 'hex'), 'Administrator',      'ADMIN',      true),
+  ('U2', 'gudang',     encode(extensions.digest('furn|StfGudang2026!', 'sha256'), 'hex'), 'Budi (Gudang)',      'GUDANG',     true),
+  ('U3', 'purchasing', encode(extensions.digest('furn|StfPurchasing2026!', 'sha256'), 'hex'), 'Sari (Purchasing)', 'PURCHASING', true),
+  ('U4', 'produksi',   encode(extensions.digest('furn|StfProduksi2026!', 'sha256'), 'hex'), 'Rangga (Produksi)',  'PRODUKSI',   true),
+  ('U5', 'manager',    encode(extensions.digest('furn|StfManager2026!', 'sha256'), 'hex'), 'Pak Direktur',       'MANAGER',    true)
 on conflict (id) do nothing;
 
 -- Selesai. Kembali ke aplikasi → menu Pengaturan → masukkan Project URL dan publishable/anon key → Aktifkan Supabase.

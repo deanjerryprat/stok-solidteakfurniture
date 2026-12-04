@@ -22,11 +22,15 @@ window.DB = (function () {
   const OLD_PASSWORDS = {
     U1: 'admin123', U2: 'gudang123', U3: 'purchasing123', U4: 'produksi123', U5: 'manager123'
   };
-  const NEW_PASSWORDS = {
+  const PREV_PASSWORDS = {
     U1: 'Jati2026!Admin', U2: 'Jati2026!Gudang', U3: 'Jati2026!Purchasing',
     U4: 'Jati2026!Produksi', U5: 'Jati2026!Manager'
   };
-  // Hash SHA-256 lama/baru ("furn|" + password), dipakai saat cache berasal dari Supabase.
+  const NEW_PASSWORDS = {
+    U1: 'StfAdmin2026!', U2: 'StfGudang2026!', U3: 'StfPurchasing2026!',
+    U4: 'StfProduksi2026!', U5: 'StfManager2026!'
+  };
+  // Hash SHA-256 lama/sebelumnya/baru ("furn|" + password), dipakai saat cache berasal dari Supabase.
   const OLD_SHA = {
     U1: '0ba547a93cd2b092f6f191b019f5e51cb63b26e8f5be718721aa9e2031810bf0',
     U2: '2d73a2eb3f1fe0f7db6f8e8a24a97fa29875f519fa89563817e745d84eb4b88e',
@@ -34,12 +38,19 @@ window.DB = (function () {
     U4: '9a0c50dea694e830a480ab3735d33b50b7cb4f4842ef45341cb412ff1d0646cb',
     U5: '8fbedfee8dc9b408e28859011d400bce096e4a6a205788770550d8258753b256'
   };
-  const NEW_SHA = {
+  const PREV_SHA = {
     U1: 'a68dc3ac82c2d6dc15fea1ec9e3249e13c697c128021c50865641396e44a168a',
     U2: 'c314f60e66cef245f997cd1d5fcce58ed1d4582821333b2b2ddee1d9ddb06826',
     U3: '8ae357c073b5153b282ff5c246ae959e7b10af40f81a839e9c8260c142b43f44',
     U4: 'd8e1dca75f1b89d79b655458324123e33b7b5c934c436a6dbe4b384c965f0ac6',
     U5: '95dc3ac173677f5be8d84b995d5e02537fb3613c901da503bb4b4081d4c7f84a'
+  };
+  const NEW_SHA = {
+    U1: 'f00399e842fac1ced5dd6525fe9771885b67f522a2c186c13d97f4554f898f7c',
+    U2: 'd5f85b3588313ec53ec43624ce78b8d47e7598754dc279f9d433b8e29a23438a',
+    U3: '36c75a2903c35616d968ad4ddef6f090e5e4d2a629749abcca5f948e0e796787',
+    U4: 'e6cff440362966aaf176d2e0cc74ae78e7a9642af3478daccde2f6b5ca6cc224',
+    U5: '4de6e8437ada1690482693b2c46af704ce5dd6c89eb852af60c4512c74a3548c'
   };
   let cache = null;
   let mode = localStorage.getItem(MODE_KEY) || 'local';
@@ -237,12 +248,13 @@ window.DB = (function () {
     let changed = false;
     cache.users.forEach(u => {
       const old = OLD_PASSWORDS[u.id];
+      const prev = PREV_PASSWORDS[u.id];
       const next = NEW_PASSWORDS[u.id];
-      if (!old || !next) return;
-      if (u.password === hash(old)) {
+      if (!next) return;
+      if ((old && u.password === hash(old)) || (prev && u.password === hash(prev))) {
         u.password = hash(next);
         changed = true;
-      } else if (u.password === OLD_SHA[u.id]) {
+      } else if (u.password === OLD_SHA[u.id] || u.password === PREV_SHA[u.id]) {
         u.password = NEW_SHA[u.id];
         changed = true;
       }
