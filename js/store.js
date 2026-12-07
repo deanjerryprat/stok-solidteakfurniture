@@ -16,7 +16,10 @@ window.DB = (function () {
   // Kolom inbound di Supabase tidak memiliki artisanId. Data lokal boleh
   // menyimpan penanda pengrajin, tetapi payload REST hanya boleh kolom ini.
   const SB_COLUMNS = {
-    inbound: ['id', 'date', 'supplier', 'productId', 'sku', 'productName', 'qty', 'condition', 'notes', 'receiver', 'createdAt']
+    inbound: ['id', 'date', 'supplier', 'productId', 'sku', 'productName', 'qty', 'condition', 'notes', 'receiver', 'createdAt'],
+    // Simpan bonus/bon/potongan di catatan gaji. Jalankan
+    // supabase/add-wages-adjustments.sql agar kolom ini ada di Supabase.
+    wages: ['id', 'date', 'employee', 'position', 'dailyWage', 'overtimeRate', 'days', 'overtimeHours', 'notes', 'createdAt', 'bonus', 'debtDeduction', 'lateDeduction']
   };
   const JOB_TITLES = ['Manager', 'Mandor', 'Angkat Junjung', 'Pemborong Amplas', 'Pemborong Packing'];
   const WAGE_POSITIONS = {
@@ -476,14 +479,20 @@ window.DB = (function () {
     if (!list.length) return { sent: 0, failed: 0 };
     const remaining = [];
     let sent = 0;
+    let schemaWarn = false;
     for (const op of list) {
       try {
         let res;
         if (op.op === 'delete') {
           res = await sb.from(op.table).delete().eq('id', op.id);
         } else {
+          const payload = sbPayload(op.table, op.payload);
           // upsert membuat pengiriman ulang aman (tidak menggandakan baris).
-          res = await sb.from(op.table).upsert(sbPayload(op.table, op.payload), { onConflict: 'id' });
+          res = await sb.from(op.table).upsert(payload, { onConflict: 'id' });
+          if (res.error && op.table === 'wages' && isMissingColumnError(res.error)) {
+            schemaWarn = true;
+            res = await sb.from(op.table).upsert(stripUnknownWageCols(payload), { onConflict: 'id' });
+          }
         }
         if (res.error) throw res.error;
         sent++;
@@ -498,6 +507,7 @@ window.DB = (function () {
         UI.toast('Sebagian data belum terkirim (' + remaining.length + ' baris). Tetap tersimpan di perangkat dan akan dicoba otomatis.', 'warning');
       } else if (sent) {
         UI.toast(sent + ' data berhasil disinkronkan ke Supabase', 'success');
+        if (schemaWarn) UI.toast('Kolom bonus/bon belum ada di Supabase. Jalankan supabase/add-wages-adjustments.sql.', 'warning');
       }
     }
     return { sent: sent, failed: remaining.length };
@@ -867,18 +877,35 @@ window.DB = (function () {
     await pull(); return true;
   }
 
-  async function queue(fn, label) {
+  function stripUnknownWageCols(payload) {
+    const out = Object.assign({}, payload || {});
+    delete out.bonus; delete out.debtDeduction; delete out.lateDeduction;
+    return out;
+  }
+  function isMissingColumnError(err) {
+    const raw = String((err && (err.message || err.details || err.hint)) || err || '');
+    return /column .* does not exist|Could not find the .* column|schema cache/i.test(raw);
+  }
+  async function runSB(fn, label, fallbackFn) {
     try {
       const { error } = await fn();
       if (error) throw error;
       return { ok: true };
     } catch (e) {
-      // Jangan tarik ulang data saat gagal: tarikan justru bisa menimpa
-      // perubahan lokal yang belum tersimpan ke Supabase.
+      if (fallbackFn && isMissingColumnError(e)) {
+        try {
+          const r2 = await fallbackFn();
+          if (r2 && r2.error) throw r2.error;
+          return { ok: true, warned: 'Kolom bonus/bon belum ada di Supabase. Jalankan supabase/add-wages-adjustments.sql agar ikut tersinkron.' };
+        } catch (e2) { e = e2; }
+      }
       UI.toast('Gagal sinkron ke Supabase (' + label + '): ' + e.message + '. Perubahan tetap tersimpan di perangkat.', 'error');
       if (window.App) App.refresh();
       return { ok: false, error: e };
     }
+  }
+  async function queue(fn, label) {
+    return runSB(fn, label);
   }
 
   async function reset() {
@@ -1141,7 +1168,17 @@ window.DB = (function () {
   }
 
   /* ---------- Gaji karyawan ---------- */
-  function wageTotal(w) { return U.num(w.days) * U.num(w.dailyWage) + U.num(w.overtimeHours) * U.num(w.overtimeRate); }
+  function wageAdjustments(w) {
+    return {
+      bonus: U.num(w.bonus),
+      debt: U.num(w.debtDeduction || w.debt),
+      late: U.num(w.lateDeduction || w.late)
+    };
+  }
+  function wageTotal(w) {
+    const a = wageAdjustments(w);
+    return U.num(w.days) * U.num(w.dailyWage) + U.num(w.overtimeHours) * U.num(w.overtimeRate) + a.bonus - a.debt - a.late;
+  }
   function payrollSummary(date) {
     const rows = all('wages').filter(w => !date || w.date === date);
     return {
@@ -1149,6 +1186,8 @@ window.DB = (function () {
       employees: U.unique(rows.map(w => w.employee)).length,
       basic: U.sum(rows, w => U.num(w.days) * U.num(w.dailyWage)),
       overtime: U.sum(rows, w => U.num(w.overtimeHours) * U.num(w.overtimeRate)),
+      bonus: U.sum(rows, w => wageAdjustments(w).bonus),
+      deductions: U.sum(rows, w => { const a = wageAdjustments(w); return a.debt + a.late; }),
       total: U.sum(rows, wageTotal)
     };
   }
@@ -1158,8 +1197,13 @@ window.DB = (function () {
       .sort((a, b) => a.date.localeCompare(b.date));
     const basic = U.sum(rows, w => U.num(w.days) * U.num(w.dailyWage));
     const overtime = U.sum(rows, w => U.num(w.overtimeHours) * U.num(w.overtimeRate));
+    const bonus = U.sum(rows, w => wageAdjustments(w).bonus);
+    const debt = U.sum(rows, w => wageAdjustments(w).debt);
+    const late = U.sum(rows, w => wageAdjustments(w).late);
     return {
-      employee, start, end, rows, basic, overtime, subtotal: basic + overtime,
+      employee, start, end, rows, basic, overtime, bonus, debt, late,
+      subtotal: basic + overtime,
+      total: basic + overtime + bonus - debt - late,
       position: (rows[0] || {}).position || ''
     };
   }
@@ -1366,7 +1410,7 @@ window.DB = (function () {
     getConfig, saveConfig, getBackupConfig, saveBackupConfig, pushBackup, connectSupabase, useLocal, isSupabase, isConfigured, autoConnectEnabled, pull, syncNow,
     snapshotPrePull, getPrePullBackup, restorePrePullBackup, flushOutbox, getOutbox: readOutbox,
     qtyIn, qtyOut, qtyOutNet, qtyDist, qtyReturn, qtyReturnSource, qtyAfkirArtisan, qtyQc, qtyQcPassed, qtyQcPassedAll, qtyQcRejected,
-    stock, totals, opsSummary, dailyWorkSummary, payrollSummary, payrollWeek, wageTotal,
+    stock, totals, opsSummary, dailyWorkSummary, payrollSummary, payrollWeek, wageTotal, wageAdjustments,
     boxVolume, boxTotalM3, boxSizeText, boxSummary,
     borongItemTotal, borongItemTarget, borongDone, borongTarget, borongTotal, borongSummary, borongWeek,
     artisanStats, distRemaining, validate,

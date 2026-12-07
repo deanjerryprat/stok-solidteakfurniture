@@ -204,6 +204,7 @@ a { color: var(--primary); text-decoration: none; }
 .borong-item input:focus, .borong-item select:focus { border-color: var(--primary); }
 .borong-item .bi-amount { text-align: right; font-size: 12px; white-space: nowrap; }
 .borong-item .bi-del { padding: 6px; justify-content: center; }
+.borong-item .select-search { padding: 7px 8px; font-size: 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
 @media (max-width: 620px) {
   .borong-head { display: none; }
   .borong-item { grid-template-columns: 1fr 1fr; }

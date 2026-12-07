@@ -1042,12 +1042,15 @@ Object.assign(window.Views, (function () {
       employee: preferred,
       position: emp.position || base.position || '',
       dailyWage: emp.dailyWage !== undefined ? U.num(emp.dailyWage) : U.num(base.dailyWage),
-      overtimeRate: emp.overtimeRate !== undefined ? U.num(emp.overtimeRate) : U.num(base.overtimeRate)
+      overtimeRate: emp.overtimeRate !== undefined ? U.num(emp.overtimeRate) : U.num(base.overtimeRate),
+      bonus: U.num(base.bonus),
+      debtDeduction: U.num(base.debtDeduction || base.debt),
+      lateDeduction: U.num(base.lateDeduction || base.late)
     });
     UI.formModal({
       title: existing ? 'Edit Gaji Harian' : 'Catat Gaji Harian', wide: true,
       values,
-      notice: 'Pilih karyawan dari Daftar Karyawan. Gaji harian dan upah lembur otomatis mengikuti tarif di daftar; cukup isi jumlah hari masuk dan jam lembur.',
+      notice: 'Pilih karyawan dari Daftar Karyawan. Gaji harian dan upah lembur otomatis mengikuti tarif di daftar. Kolom bonus/bon/potongan telat disimpan di riwayat gaji.',
       fields: [
         { key: 'date', label: 'Tanggal', type: 'date', required: true },
         { key: 'employee', label: 'Nama Karyawan', type: 'select', options: allEmps.map(e => e.name), required: true, placeholder: '-- Pilih karyawan --' },
@@ -1056,6 +1059,9 @@ Object.assign(window.Views, (function () {
         { key: 'overtimeRate', label: 'Upah Lembur per Jam (Rp)', type: 'readonly' },
         { key: 'days', label: 'Jumlah Masuk (hari)', type: 'number', min: 0, step: 0.5, required: true },
         { key: 'overtimeHours', label: 'Jam Lembur', type: 'number', min: 0, step: 0.5 },
+        { key: 'bonus', label: 'Bonus (Rp)', type: 'number', min: 0, step: 1 },
+        { key: 'debtDeduction', label: 'Total Bon / Hutang (Rp)', type: 'number', min: 0, step: 1 },
+        { key: 'lateDeduction', label: 'Potongan Telat Masuk (Rp)', type: 'number', min: 0, step: 1 },
         { key: 'notes', label: 'Catatan', type: 'textarea', full: true, placeholder: 'Opsional' }
       ],
       onOpen() {
@@ -1076,6 +1082,9 @@ Object.assign(window.Views, (function () {
         d.overtimeRate = U.num(e.overtimeRate);
         d.days = U.num(d.days);
         d.overtimeHours = U.num(d.overtimeHours);
+        d.bonus = U.num(d.bonus);
+        d.debtDeduction = U.num(d.debtDeduction);
+        d.lateDeduction = U.num(d.lateDeduction);
         const btn = U.$('#modalForm button[type="submit"]');
         const label = btn ? btn.textContent : 'Simpan';
         const busy = on => { if (btn && btn.isConnected) { btn.disabled = on; btn.textContent = on ? 'Menyimpan...' : label; } };
@@ -1105,6 +1114,9 @@ Object.assign(window.Views, (function () {
   function wageDailyHtml(w) {
     const basic = U.num(w.days) * U.num(w.dailyWage);
     const ot = U.num(w.overtimeHours) * U.num(w.overtimeRate);
+    const bonus = U.num(w.bonus);
+    const debt = U.num(w.debtDeduction);
+    const late = U.num(w.lateDeduction);
     const row = (label, value) => '<tr><th style="width:190px">' + label + '</th><td>' + value + '</td></tr>';
     return '<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Bukti Gaji ' + U.esc(w.employee) + '</title>' +
       '<style>' +
@@ -1131,10 +1143,16 @@ Object.assign(window.Views, (function () {
       row('Gaji Harian', U.rp(w.dailyWage)) +
       row('Jam Lembur', U.num(w.overtimeHours) + ' jam') +
       row('Upah Lembur / Jam', U.rp(w.overtimeRate)) +
+      row('Bonus', U.rp(bonus)) +
+      row('Total Bon / Hutang', U.rp(debt)) +
+      row('Potongan Telat Masuk', U.rp(late)) +
       '</table>' +
       '<table class="summary">' +
       '<tr><td>Gaji Pokok (' + U.num(w.days) + ' hari)</td><td>' + U.rp(basic) + '</td></tr>' +
       '<tr><td>Upah Lembur (' + U.num(w.overtimeHours) + ' jam)</td><td>' + U.rp(ot) + '</td></tr>' +
+      '<tr><td>Bonus</td><td>' + U.rp(bonus) + '</td></tr>' +
+      '<tr><td>Total Bon / Hutang</td><td>-' + U.rp(debt) + '</td></tr>' +
+      '<tr><td>Potongan Telat Masuk</td><td>-' + U.rp(late) + '</td></tr>' +
       '<tr class="grand"><td>TOTAL DITERIMA</td><td>' + U.rp(DB.wageTotal(w)) + '</td></tr>' +
       '</table>' +
       '<p style="font-size:12px;font-weight:bold;margin:16px 0 5px">Catatan:</p>' +
@@ -1248,7 +1266,7 @@ Object.assign(window.Views, (function () {
     const items = names.map(name => {
       const week = DB.payrollWeek(name, state.slipWeek);
       const adj = DB.getPayrollAdjustment(name, state.slipWeek);
-      return { week, bonus: U.num(adj.bonus), debt: U.num(adj.debt), late: U.num(adj.late) };
+      return { week, bonus: U.num(week.bonus) + U.num(adj.bonus), debt: U.num(week.debt) + U.num(adj.debt), late: U.num(week.late) + U.num(adj.late) };
     });
     const pages = [];
     for (let i = 0; i < items.length; i += 6) pages.push(items.slice(i, i + 6));
@@ -1276,7 +1294,9 @@ Object.assign(window.Views, (function () {
 
       const week = DB.payrollWeek(state.slipEmployee, state.slipWeek);
       const adj = DB.getPayrollAdjustment(state.slipEmployee, state.slipWeek);
-      const bonus = U.num(adj.bonus), debt = U.num(adj.debt), late = U.num(adj.late);
+      const bonus = U.num(week.bonus) + U.num(adj.bonus);
+      const debt = U.num(week.debt) + U.num(adj.debt);
+      const late = U.num(week.late) + U.num(adj.late);
       const net = week.subtotal + bonus - debt - late;
       const weekOpts = empNames.map(n => '<option value="' + U.esc(n) + '"' + (n === state.slipEmployee ? ' selected' : '') + '>' + U.esc(n) + '</option>').join('');
       const empOpts = empNames.map(n => '<option value="' + U.esc(n) + '"' + (n === state.payrollEmployee ? ' selected' : '') + '>' + U.esc(n) + '</option>').join('');
@@ -1324,7 +1344,10 @@ Object.assign(window.Views, (function () {
             { label: 'Jam Lembur', align: 'right', render: r => U.num(r.overtimeHours) + ' jam' },
             { label: 'Gaji Pokok', align: 'right', render: r => U.rp(U.num(r.days) * U.num(r.dailyWage)) },
             { label: 'Upah Lembur', align: 'right', render: r => U.rp(U.num(r.overtimeHours) * U.num(r.overtimeRate)) },
-            { label: 'Total', align: 'right', render: r => '<strong>' + U.rp(DB.wageTotal(r)) + '</strong>' },
+            { label: 'Bonus', align: 'right', render: r => U.rp(U.num(r.bonus)) },
+            { label: 'Bon/Hutang', align: 'right', render: r => U.rp(U.num(r.debtDeduction || r.debt)) },
+            { label: 'Potongan Telat', align: 'right', render: r => U.rp(U.num(r.lateDeduction || r.late)) },
+            { label: 'Total Diterima', align: 'right', render: r => '<strong>' + U.rp(DB.wageTotal(r)) + '</strong>' },
             { label: 'Catatan', key: 'notes' }
           ], rows,
           actions: [{ label: 'Cetak', act: 'printWage' },
@@ -1338,12 +1361,12 @@ Object.assign(window.Views, (function () {
         '<div class="form-grid">' +
         '<div class="field"><label>Karyawan</label><select id="slipEmployee">' + weekOpts + '</select></div>' +
         '<div class="field"><label>Mulai Pekan (Senin)</label><input type="date" id="slipWeek" value="' + U.esc(state.slipWeek) + '"></div>' +
-        '<div class="field"><label>Bonus (Rp)</label><input type="number" id="slipBonus" min="0" step="1000" value="' + bonus + '"></div>' +
-        '<div class="field"><label>Total Bon / Hutang (Rp)</label><input type="number" id="slipDebt" min="0" step="1000" value="' + debt + '"></div>' +
-        '<div class="field"><label>Potongan Telat Masuk (Rp)</label><input type="number" id="slipLate" min="0" step="1000" value="' + late + '"></div>' +
+        '<div class="field"><label>Bonus (Rp)</label><input type="number" id="slipBonus" min="0" step="1" value="' + bonus + '"></div>' +
+        '<div class="field"><label>Total Bon / Hutang (Rp)</label><input type="number" id="slipDebt" min="0" step="1" value="' + debt + '"></div>' +
+        '<div class="field"><label>Potongan Telat Masuk (Rp)</label><input type="number" id="slipLate" min="0" step="1" value="' + late + '"></div>' +
         '</div>' +
         '<div class="notice" style="margin-top:12px">Jabatan: <strong>' + U.esc(week.position || ((employees.find(e => e.name === state.slipEmployee) || {}).position) || '-') + '</strong>. ' +
-        'Bonus, total bon/hutang, dan potongan telat tersimpan berbeda untuk setiap karyawan pada pekan ini.</div>' +
+        'Bonus, bon/hutang, dan potongan telat yang dicatat di gaji harian ikut masuk otomatis. Kolom di bawah ini untuk penyesuaian tambahan per pekan.</div>' +
         '<div style="margin-top:14px;padding:12px;border:1px solid #e2e8f0;border-radius:8px">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
         '<strong>Pilih Karyawan untuk Dicetak</strong><span style="display:flex;gap:8px">' +
@@ -1438,20 +1461,24 @@ Object.assign(window.Views, (function () {
         if (act === 'printSlip') {
           recalc();
           printSlip(week,
-            U.num(U.$('#slipBonus', root)?.value),
-            U.num(U.$('#slipDebt', root)?.value),
-            U.num(U.$('#slipLate', root)?.value));
+            U.num(week.bonus) + U.num(U.$('#slipBonus', root)?.value),
+            U.num(week.debt) + U.num(U.$('#slipDebt', root)?.value),
+            U.num(week.late) + U.num(U.$('#slipLate', root)?.value));
         }
         if (act === 'printSlips') {
           recalc();
           printSlips(U.$$('.slip-pick', root).filter(el => el.checked).map(el => el.value));
         }
         if (act === 'wageExcel' || act === 'wagePdf') {
-          const rows = [['Tanggal', 'Nama Karyawan', 'Jabatan', 'Gaji Harian', 'Lembur/Jam', 'Jumlah Masuk', 'Jam Lembur', 'Gaji Pokok', 'Upah Lembur', 'Total', 'Catatan']]
-            .concat(DB.all('wages').sort((a, b) => b.date.localeCompare(a.date)).map(w => [
-              U.dateID(w.date), w.employee, w.position || '', w.dailyWage, w.overtimeRate, w.days, w.overtimeHours,
-              U.num(w.days) * U.num(w.dailyWage), U.num(w.overtimeHours) * U.num(w.overtimeRate), DB.wageTotal(w), w.notes || ''
-            ]));
+          const rows = [['Tanggal', 'Nama Karyawan', 'Jabatan', 'Gaji Harian', 'Lembur/Jam', 'Jumlah Masuk', 'Jam Lembur', 'Gaji Pokok', 'Upah Lembur', 'Bonus', 'Bon/Hutang', 'Potongan Telat', 'Total Diterima', 'Catatan']]
+            .concat(DB.all('wages').sort((a, b) => b.date.localeCompare(a.date)).map(w => {
+              const a = DB.wageAdjustments(w);
+              return [
+                U.dateID(w.date), w.employee, w.position || '', w.dailyWage, w.overtimeRate, w.days, w.overtimeHours,
+                U.num(w.days) * U.num(w.dailyWage), U.num(w.overtimeHours) * U.num(w.overtimeRate),
+                a.bonus, a.debt, a.late, DB.wageTotal(w), w.notes || ''
+              ];
+            }));
           if (act === 'wageExcel') U.exportExcel('laporan-gaji-karyawan', rows); else U.exportPDF('Laporan Gaji Karyawan', rows);
         }
       }));
@@ -1482,8 +1509,8 @@ Object.assign(window.Views, (function () {
         opts.map(o => '<option value="' + o.value + '"' + (o.value === it.productId ? ' selected' : '') + '>' + U.esc(o.label) + '</option>').join('') + '</select>' +
         '<input class="bi-target" data-i="' + i + '" type="number" min="0" step="1" placeholder="Target" value="' + U.esc(it.targetQty || it.qty || 0) + '">' +
         '<input class="bi-qty" data-i="' + i + '" type="number" min="0" step="1" placeholder="Selesai" value="' + U.esc(it.qty) + '">' +
-        '<input class="bi-rate" data-i="' + i + '" type="number" min="0" step="1000" placeholder="Rp/pcs" value="' + U.esc(it.rate) + '">' +
-        '<input class="bi-ot" data-i="' + i + '" type="number" min="0" step="1000" placeholder="Lembur Rp" value="' + U.esc(it.overtime || 0) + '">' +
+        '<input class="bi-rate" data-i="' + i + '" type="number" min="0" step="1" placeholder="Rp/pcs (bebas)" value="' + U.esc(it.rate) + '" title="Isi nominal bebas, contoh 7500">' +
+        '<input class="bi-ot" data-i="' + i + '" type="number" min="0" step="1" placeholder="Lembur Rp" value="' + U.esc(it.overtime || 0) + '">' +
         '<strong class="bi-amount" data-i="' + i + '">' + U.rp(DB.borongItemTotal(it)) + '</strong>' +
         '<button type="button" class="btn btn-sm btn-danger bi-del" data-i="' + i + '">X</button></div>';
 
@@ -1564,7 +1591,7 @@ Object.assign(window.Views, (function () {
       '<button type="button" class="btn btn-sm" id="borongAddItem">+ Tambah Item</button>' +
       '<button type="button" class="btn btn-sm" id="borongFillRate" style="margin-left:6px">Isi tarif dari Database Produk</button>' +
       '<div class="form-grid" style="margin-top:14px"><div class="field"><label>Tambahan Lembur Lainnya (Rp)</label>' +
-      '<input type="number" id="borongExtra" min="0" step="1000" value="' + U.esc(existing ? existing.overtimeExtra || 0 : 0) + '"></div></div>' +
+      '<input type="number" id="borongExtra" min="0" step="1" value="' + U.esc(existing ? existing.overtimeExtra || 0 : 0) + '"></div></div>' +
       '<div id="borongTotal" style="max-width:360px;margin:14px 0 0 auto"></div>' +
       '</div><div class="modal-foot"><button type="button" class="btn" data-close>Batal</button>' +
       '<button type="submit" class="btn btn-primary">Simpan</button></div></form>', { wide: true });
@@ -1630,6 +1657,7 @@ Object.assign(window.Views, (function () {
       }
     });
     drawItems();
+    if (UI.enhanceSelects) UI.enhanceSelects(m);
   }
 
   function borongSlipHtml(week, extra) {
@@ -1778,7 +1806,7 @@ Object.assign(window.Views, (function () {
         '<div class="form-grid">' +
         '<div class="field"><label>Orang</label><select id="slipBorongEmployee">' + nameOpts + '</select></div>' +
         '<div class="field"><label>Mulai Pekan (Senin)</label><input type="date" id="slipBorongWeek" value="' + U.esc(state.slipBorongWeek) + '"></div>' +
-        '<div class="field"><label>Tambahan Lembur Lainnya (Rp)</label><input type="number" id="slipBorongExtra" min="0" step="1000" value="' + extra + '"></div>' +
+        '<div class="field"><label>Tambahan Lembur Lainnya (Rp)</label><input type="number" id="slipBorongExtra" min="0" step="1" value="' + extra + '"></div>' +
         '</div><div style="margin-top:14px">' + UI.table({
           columns: [
             { label: 'Tanggal', render: r => U.dateID(r.date) },
@@ -1926,8 +1954,11 @@ Object.assign(window.Views, (function () {
         histLine('Jam Lembur', U.num(w.overtimeHours) + ' jam') +
         histLine('Gaji Pokok', U.rp(U.num(w.days) * U.num(w.dailyWage))) +
         histLine('Upah Lembur', U.rp(U.num(w.overtimeHours) * U.num(w.overtimeRate))) +
+        histLine('Bonus', U.rp(U.num(w.bonus))) +
+        histLine('Bon / Hutang', U.rp(U.num(w.debtDeduction || w.debt))) +
+        histLine('Potongan Telat', U.rp(U.num(w.lateDeduction || w.late))) +
         histLine('Catatan', U.esc(w.notes || '-')) +
-        histLine('TOTAL', U.rp(DB.wageTotal(w)), true) +
+        histLine('TOTAL DITERIMA', U.rp(DB.wageTotal(w)), true) +
         '</div></div><div class="modal-foot"><button type="button" class="btn" data-close>Tutup</button>' +
         '<button type="button" class="btn btn-primary" data-act="histPrint">Cetak Bukti</button></div>';
     }

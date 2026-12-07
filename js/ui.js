@@ -3,6 +3,38 @@ window.UI = (function () {
   const root = () => U.$('#modalRoot');
 
   function closeModal() { root().innerHTML = ''; document.body.style.overflow = ''; }
+  function enhanceSelects(scope) {
+    U.$$('select', scope || root()).forEach(sel => {
+      if (sel.dataset.searchable || sel.options.length < 8) return;
+      sel.dataset.searchable = '1';
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'display:flex;flex-direction:column;gap:6px';
+      const search = document.createElement('input');
+      search.type = 'text';
+      search.placeholder = 'Ketik untuk mencari...';
+      search.className = 'select-search';
+      search.style.cssText = 'width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font:inherit';
+      sel.parentNode.insertBefore(wrap, sel);
+      wrap.appendChild(search);
+      wrap.appendChild(sel);
+      const all = Array.from(sel.options).map(o => ({ value: o.value, label: o.textContent, disabled: o.disabled }));
+      const render = (q) => {
+        const needle = String(q || '').toLowerCase().trim();
+        const current = sel.value;
+        const filtered = all.filter(o => !needle || o.value === '' || o.label.toLowerCase().includes(needle) || o.value === current);
+        sel.innerHTML = filtered.map(o => '<option value="' + U.esc(o.value) + '"' + (o.disabled ? ' disabled' : '') + (String(o.value) === String(current) ? ' selected' : '') + '>' + U.esc(o.label) + '</option>').join('');
+        if (sel.value !== current) {
+          const has = Array.from(sel.options).some(o => o.value === current);
+          if (has) sel.value = current;
+        }
+      };
+      search.addEventListener('input', () => render(search.value));
+      search.addEventListener('keydown', e => {
+        if (e.key === 'Escape') { search.value = ''; render(''); }
+      });
+    });
+  }
+
   function openModal(html, opts) {
     opts = opts || {};
     root().innerHTML = '<div class="modal-overlay" id="modalOverlay">' +
@@ -104,6 +136,7 @@ window.UI = (function () {
       '<button type="submit" class="btn btn-primary">' + U.esc(opts.submitLabel || 'Simpan') + '</button>' +
       '</div></form>';
     openModal(html, opts);
+    enhanceSelects(root());
 
     U.$$('[data-file]', root()).forEach(inp => inp.addEventListener('change', e => {
       const file = e.target.files[0];
@@ -217,5 +250,5 @@ window.UI = (function () {
     return '<div class="table-wrap"><table class="data-table"><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>';
   }
 
-  return { openModal, closeModal, modalHead, formModal, confirm, toast, pageHead, statCard, table };
+  return { openModal, closeModal, modalHead, formModal, confirm, toast, pageHead, statCard, table, enhanceSelects };
 })();
