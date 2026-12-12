@@ -33,6 +33,11 @@ Object.assign(window.Views, (function () {
     UI.toast(message || 'Dokumen disiapkan untuk dicetak', 'success');
   }
 
+  function logoUrl() {
+    try { return new URL('assets/solid-teak-logo.png', window.location.href).href; }
+    catch (e) { return 'assets/solid-teak-logo.png'; }
+  }
+
   const state = {
     returnsTab: 'kembali', spkSearch: '',
     reportTab: 'masuk', from: U.shiftDays(-30), to: U.today(), reportProduct: '', reportCategory: '', reportArtisan: '', reportStatus: '',
@@ -1121,9 +1126,10 @@ Object.assign(window.Views, (function () {
     return '<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Bukti Gaji ' + U.esc(w.employee) + '</title>' +
       '<style>' +
       'body{font-family:Segoe UI,Arial,sans-serif;padding:26px;color:#1e293b}' +
-      '.head{display:flex;justify-content:space-between;border-bottom:3px solid #7a4a22;padding-bottom:12px;margin-bottom:18px}' +
+      '.head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:3px solid #7a4a22;padding-bottom:12px;margin-bottom:18px}' +
       'h1{font-size:19px;margin:0;color:#7a4a22}h2{text-align:center;font-size:16px;margin:0 0 18px;text-decoration:underline}' +
-      '.brand{font-size:11px;color:#64748b;margin-top:4px}.no{font-size:12px;text-align:right;line-height:1.7}' +
+      '.brand-wrap{display:flex;align-items:center;gap:12px}.logo{height:54px;width:auto;object-fit:contain}' +
+      '.company{font-size:12px;font-weight:700;color:#334155;letter-spacing:.02em;margin-top:4px}.no{font-size:12px;text-align:right;line-height:1.7}' +
       'table{border-collapse:collapse;width:100%;font-size:12px;margin-bottom:14px}' +
       'th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left}.info th{background:#efe0cc;width:190px}' +
       '.summary{width:360px;margin-left:auto}.summary td{border:none;padding:6px 0}.summary td:last-child{border-bottom:1px solid #cbd5e1;text-align:right}' +
@@ -1132,7 +1138,7 @@ Object.assign(window.Views, (function () {
       '.notes{font-size:12px;min-height:40px;border:1px solid #cbd5e1;padding:9px}' +
       '.muted{color:#64748b;font-size:11px}@media print{body{padding:10px}}' +
       '</style></head><body>' +
-      '<div class="head"><div><h1>STOCK SOLID TEAK FURNITURE</h1><div class="brand">Sistem Stok, Produksi & Pengrajin</div></div>' +
+      '<div class="head"><div class="brand-wrap"><img class="logo" src="' + logoUrl() + '" alt="Solid Teak Furniture" onerror="this.style.display=\'none\'"><div><h1>BUKTI GAJI HARIAN</h1><div class="company">CV SOLID TEAK FURNITURE</div></div></div>' +
       '<div class="no"><strong>' + U.esc(w.employee) + '</strong><br>' + U.esc(w.position || '-') + '<br>Tanggal: ' + U.dateID(w.date) + '</div></div>' +
       '<h2>BUKTI GAJI HARIAN</h2>' +
       '<table class="info">' +
@@ -1177,13 +1183,15 @@ Object.assign(window.Views, (function () {
       '<style>' +
       'body{font-family:Segoe UI,Arial,sans-serif;padding:28px;color:#1e293b}' +
       'h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:18px 0 8px}' +
-      '.head{display:flex;justify-content:space-between;border-bottom:2px solid #334155;padding-bottom:12px;margin-bottom:16px}' +
+      '.head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #334155;padding-bottom:12px;margin-bottom:16px;gap:12px}' +
+      '.brand{display:flex;align-items:center;gap:12px}.logo{height:54px;width:auto;object-fit:contain}' +
+      '.company{font-size:13px;font-weight:700;color:#334155;letter-spacing:.02em}' +
       '.muted{color:#64748b;font-size:12px}table{border-collapse:collapse;width:100%;font-size:12px;margin-bottom:14px}' +
       'th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left}th{background:#e2e8f0}' +
       '.summary{width:340px;margin-left:auto}.sign{display:flex;justify-content:space-between;margin-top:48px;font-size:12px}' +
       '@media print{body{padding:12px}.no-print{display:none}}' +
       '</style></head><body>' +
-      '<div class="head"><div><h1>SLIP GAJI MINGGUAN</h1><div class="muted">CV Furniture Jati - Sistem Stok & Produksi</div></div>' +
+      '<div class="head"><div class="brand"><img class="logo" src="' + logoUrl() + '" alt="Solid Teak Furniture" onerror="this.style.display=\'none\'"><div><h1>SLIP GAJI MINGGUAN</h1><div class="company">CV SOLID TEAK FURNITURE</div></div></div>' +
       '<div style="text-align:right"><strong>' + U.esc(week.employee) + '</strong>' +
       (week.position ? '<br><span class="muted">Jabatan: ' + U.esc(week.position) + '</span>' : '') +
       '<br><span class="muted">Periode ' + U.dateID(week.start) + ' s/d ' + U.dateID(week.end) + '</span></div></div>' +
@@ -1218,8 +1226,9 @@ Object.assign(window.Views, (function () {
     const row = (label, value, bold) =>
       '<tr' + (bold ? ' class="grand"' : '') + '><td>' + label + '</td><td>' + value + '</td></tr>';
     const line = (label, value, bold) => row(label, U.rp(value), bold);
+    const logo = logoUrl();
     return '<div class="slip">' +
-      '<div class="head"><div><h1>SLIP GAJI MINGGUAN</h1><div class="muted">CV Furniture Jati - Sistem Stok & Produksi</div></div>' +
+      '<div class="head"><div class="brand"><img class="logo" src="' + logo + '" alt="Solid Teak" onerror="this.style.display=\'none\'"><div><h1>SLIP GAJI MINGGUAN</h1><div class="company">CV SOLID TEAK FURNITURE</div></div></div>' +
       '<div class="right"><strong>' + U.esc(week.employee) + '</strong><br>' +
       '<span class="muted">' + U.esc(position) + '</span><br>' +
       '<span class="muted">' + U.dateID(week.start) + ' - ' + U.dateID(week.end) + '</span></div></div>' +
@@ -1245,17 +1254,20 @@ Object.assign(window.Views, (function () {
     ).join('');
     return '<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Slip Gaji Karyawan</title>' +
       '<style>' +
-      '@page{size:A4 portrait;margin:8mm}' +
-      '*{box-sizing:border-box}body{margin:0;font-family:Segoe UI,Arial,sans-serif;color:#1e293b;font-size:9px}' +
-      '.sheet{display:grid;grid-template-columns:repeat(2,1fr);grid-template-rows:repeat(3,1fr);gap:6mm;height:281mm;page-break-after:always}' +
-      '.sheet:last-child{page-break-after:auto}' +
-      '.slip{border:1.5px solid #334155;border-radius:3px;padding:7px 8px;overflow:hidden;page-break-inside:avoid;break-inside:avoid;display:flex;flex-direction:column}' +
-      '.head{display:flex;justify-content:space-between;gap:6px;border-bottom:1.5px solid #334155;padding-bottom:5px;margin-bottom:6px}' +
-      'h1{font-size:11px;margin:0 0 2px;color:#7a4a22}.right{text-align:right;font-size:9px}' +
-      '.muted{color:#64748b;font-size:8px}table{width:100%;border-collapse:collapse;margin:0}' +
-      'th,td{border:1px solid #cbd5e1;padding:3px 5px;text-align:left}td:last-child{text-align:right}' +
-      '.grand{font-weight:bold;background:#f1f5f9}.sign{margin-top:auto;display:flex;justify-content:space-between;font-size:8px}' +
-      '.foot{font-size:7px;color:#64748b;text-align:right;margin-top:4px}' +
+      '@page{size:A4 portrait;margin:7mm}' +
+      '*{box-sizing:border-box}body{margin:0;font-family:Segoe UI,Arial,sans-serif;color:#1e293b;font-size:9px;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+      '.sheet{display:grid;grid-template-columns:repeat(2,1fr);grid-template-rows:repeat(3,minmax(0,1fr));gap:5mm;height:283mm;page-break-after:always;break-after:page}' +
+      '.sheet:last-child{page-break-after:auto;break-after:auto}' +
+      '.slip{border:1.5px solid #334155;border-radius:3px;padding:6px 7px;overflow:hidden;page-break-inside:avoid;break-inside:avoid;display:flex;flex-direction:column;min-height:0}' +
+      '.head{display:flex;justify-content:space-between;align-items:flex-start;gap:6px;border-bottom:1.5px solid #334155;padding-bottom:4px;margin-bottom:5px}' +
+      '.brand{display:flex;align-items:center;gap:6px;min-width:0}.logo{height:24px;width:auto;object-fit:contain;flex:0 0 auto}' +
+      'h1{font-size:10px;margin:0;color:#7a4a22;line-height:1.2}.company{font-size:7px;font-weight:700;color:#334155;letter-spacing:.03em;line-height:1.2;margin-top:1px}' +
+      '.right{text-align:right;font-size:8.5px;line-height:1.25}' +
+      '.muted{color:#64748b;font-size:7.5px}table{width:100%;border-collapse:collapse;margin:0}' +
+      'th,td{border:1px solid #cbd5e1;padding:2.5px 4px;text-align:left;font-size:8.5px;line-height:1.2}td:last-child{text-align:right}' +
+      '.grand{font-weight:bold;background:#f1f5f9}.sign{margin-top:auto;display:flex;justify-content:space-between;font-size:7.5px;padding-top:4px}' +
+      '.sign div{min-width:42%}.foot{font-size:6.5px;color:#64748b;text-align:right;margin-top:3px}' +
+      '@media print{body{margin:0}}' +
       '</style></head><body>' + body +
       '<script>window.onload=function(){window.print()}<\/script></body></html>';
   }
@@ -1688,7 +1700,7 @@ Object.assign(window.Views, (function () {
       '.summary{width:340px;margin-left:auto}.sign{display:flex;justify-content:space-between;margin-top:44px;font-size:12px}' +
       '@media print{body{padding:10px}}' +
       '</style></head><body>' +
-      '<div class="head"><div><h1>SLIP GAJI BORONG</h1><div class="muted">Amplas & Packing - CV Furniture Jati</div></div>' +
+      '<div class="head"><div class="brand-wrap" style="display:flex;align-items:center;gap:12px"><img class="logo" src="' + logoUrl() + '" alt="Solid Teak Furniture" style="height:54px;width:auto;object-fit:contain" onerror="this.style.display=\'none\'"><div><h1>SLIP GAJI BORONG</h1><div class="muted" style="font-size:12px;font-weight:700;color:#334155">CV SOLID TEAK FURNITURE - Amplas & Packing</div></div></div>' +
       '<div style="text-align:right"><strong>' + U.esc(week.employee || 'Semua Orang') + '</strong><br><span class="muted">Periode ' + U.dateID(week.start) + ' s/d ' + U.dateID(week.end) + '</span>' +
       (week.rows[0] ? '<br><span class="muted">Admin: ' + U.esc(week.rows[0].handledByName || '-') + (week.rows[0].workerName ? '  |  Karyawan: ' + U.esc(week.rows[0].workerName) : '') + '</span>' : '') + '</div></div>' +
       '<h2>Rincian Barang per Orang</h2>' +
@@ -2009,7 +2021,7 @@ Object.assign(window.Views, (function () {
       'table{border-collapse:collapse;width:100%;font-size:11px}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left}' +
       'th{background:#efe0cc}.num{text-align:right}.total{text-align:right;font-size:16px;font-weight:bold;margin-top:16px}' +
       '@media print{body{padding:10px}}</style></head><body>' +
-      '<div class="head"><div><h1>BUKTI GAJI BORONG</h1><div class="muted">Amplas & Packing - CV Furniture Jati</div></div>' +
+      '<div class="head"><div style="display:flex;align-items:center;gap:12px"><img src="' + logoUrl() + '" alt="Solid Teak Furniture" style="height:54px;width:auto;object-fit:contain" onerror="this.style.display=\'none\'"><div><h1>BUKTI GAJI BORONG</h1><div class="muted" style="font-size:12px;font-weight:700;color:#334155">CV SOLID TEAK FURNITURE - Amplas & Packing</div></div></div>' +
       '<div style="text-align:right"><strong>' + U.esc(b.employee || '-') + '</strong><br><span class="muted">' + U.dateID(b.date) + '</span></div></div>' +
       '<table><thead><tr><th>SKU</th><th>Produk</th><th class="num">Target</th><th class="num">Selesai</th><th class="num">Tarif</th><th class="num">Lembur</th><th class="num">Jumlah</th></tr></thead><tbody>' +
       itemRows + '</tbody></table>' +
