@@ -219,6 +219,7 @@ table.data-table { width: 100%; border-collapse: collapse; }
   border-bottom: 1px solid var(--border); white-space: nowrap;
 }
 .data-table td { padding: 11px 14px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
+.data-table tr.date-first td { border-top: 2px solid var(--border); }
 .data-table tr:hover td { background: #fbfcfe; }
 .data-table td.num, .data-table th.num { text-align: right; }
 .data-table .actions { display: flex; gap: 6px; }
