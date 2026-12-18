@@ -1106,7 +1106,11 @@ window.DB = (function () {
   const sumWhere = (arr, pred, field) => U.sum(arr.filter(pred), x => x[field]);
 
   function qtyIn(pid) { return sumWhere(all('inbound'), x => x.productId === pid, 'qty'); }
-  function qtyOut(pid, type) { return sumWhere(all('outbound'), x => x.productId === pid && (!type || x.type === type), 'qty'); }
+  function qtyOut(pid, type) {
+    const returned = {};
+    all('returns').forEach(r => { if (r && r.outboundId) returned[r.outboundId] = true; });
+    return sumWhere(all('outbound'), x => x.productId === pid && (!type || x.type === type) && !x.returned && !returned[x.id], 'qty');
+  }
   function qtyDist(pid, aid) { return sumWhere(all('distributions'), x => x.productId === pid && (!aid || x.artisanId === aid), 'qty'); }
   const isArtisanReturn = r => !r.source || r.source === 'Pengrajin' || !!r.distributionId;
   function qtyReturn(pid, aid) { return sumWhere(all('returns'), x => x.productId === pid && isArtisanReturn(x) && (!aid || x.artisanId === aid), 'qty'); }
