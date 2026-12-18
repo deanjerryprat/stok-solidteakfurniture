@@ -30,6 +30,11 @@ window.Views = (function () {
   const state = { productSearch: '', productCat: '', productStatus: '', inSearch: '', inDate: '', inArtisan: '', inSelected: [], outSearch: '', outType: '', outDate: '', outSelected: [], artisanSearch: '', artisanActive: '' };
   const OUT_TYPES = ['Customer', 'Borong Obat', 'Servis', 'Pinjaman Sampel', 'Rusak/Afkir'];
   const RETURNABLE = ['Borong Obat', 'Servis', 'Pinjaman Sampel'];
+  const returnedOutboundIds = () => {
+    const ids = {};
+    DB.all('returns').forEach(r => { if (r && r.outboundId) ids[r.outboundId] = true; });
+    return ids;
+  };
 
   function filterRows(rows, q, fields) {
     if (!q) return rows;
@@ -635,12 +640,17 @@ window.Views = (function () {
 
   const outbound = {
     render() {
-      let rows = DB.all('outbound');
+      const returnedIds = returnedOutboundIds();
+      let rows = DB.all('outbound').filter(x => !x.returned && !returnedIds[x.id]);
       rows = filterRows(rows, state.outSearch, ['sku', 'productName', 'destination', 'suratJalan', 'staff', 'artisanReceiver', 'date']);
       if (state.outType) rows = rows.filter(x => x.type === state.outType);
       if (state.outDate) rows = rows.filter(x => x.date === state.outDate);
-      rows.sort((a, b) => b.date.localeCompare(a.date));
+      rows.sort((a, b) => b.date.localeCompare(a.date) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
       const pick = selectable('outbound', rows);
+      const rowClass = r => {
+        const prev = rows.find(x => x.date < r.date);
+        return !prev ? 'date-first' : '';
+      };
       return UI.pageHead('Barang Keluar (Outbound)', 'Customer, borong obat, servis, pinjaman sampel pengrajin, dan afkir - dicatat tim gudang',
         (can('outbound.create') ? '<button class="btn btn-primary" data-act="add">+ Catat Barang Keluar</button>' : '') +
         (can('outbound.delete') ? '<button class="btn btn-danger" data-act="deleteSelected" data-bulk="outbound" disabled>Hapus Terpilih (0)</button>' : '') +
@@ -664,6 +674,7 @@ window.Views = (function () {
               ? '<button class="link-btn" data-act="returnOut" data-id="' + U.esc(r.id) + '">Terima Kembali</button>' : '-') }
           ], rows,
           actions: can('outbound.update') ? [{ label: 'Edit', act: 'edit' }, { label: 'Hapus', act: 'delete', cls: 'danger' }] : [],
+          rowClass,
           empty: 'Belum ada transaksi barang keluar.'
         }) + '</div></div>';
     },
@@ -699,8 +710,10 @@ window.Views = (function () {
           if (x && RETURNABLE.includes(x.type) && window.openOtherReturnForm) window.openOtherReturnForm(x.type, null, x);
         }
         if (act === 'excel' || act === 'pdf') {
+          const returnedIds = returnedOutboundIds();
+          const source = DB.all('outbound').filter(x => !x.returned && !returnedIds[x.id]).sort((a, b) => b.date.localeCompare(a.date));
           const rows = [['Tanggal', 'Jenis', 'SKU', 'Produk', 'Qty', 'Tujuan', 'Penerima', 'No SJ', 'Petugas', 'Keterangan']]
-            .concat(DB.all('outbound').sort((a, b) => b.date.localeCompare(a.date)).map(x => [U.dateID(x.date), x.type, x.sku, x.productName, x.qty, x.destination, x.artisanReceiver, x.suratJalan, x.staff, x.notes]));
+            .concat(source.map(x => [U.dateID(x.date), x.type, x.sku, x.productName, x.qty, x.destination, x.artisanReceiver, x.suratJalan, x.staff, x.notes]));
           if (act === 'excel') U.exportExcel('laporan-barang-keluar', rows); else U.exportPDF('Laporan Barang Keluar', rows);
         }
       }));
