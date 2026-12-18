@@ -411,7 +411,8 @@ Object.assign(window.Views, (function () {
         }
         const row = Object.assign({}, d, {
           qty: U.num(d.qty), goodQty: U.num(d.qty), afkirQty: 0,
-          sku: prod.sku, productName: prod.name, source: d.source, artisanName: d.partyName || d.source
+          sku: prod.sku, productName: prod.name, source: d.source, artisanName: d.partyName || d.source,
+          outboundId: outboundRow ? outboundRow.id : (existing ? existing.outboundId : '')
         });
         if (existing) DB.update('returns', existing.id, row); else DB.insert('returns', row);
         UI.toast('Barang kembali diterima. Menunggu QC tim gudang.', 'success');
